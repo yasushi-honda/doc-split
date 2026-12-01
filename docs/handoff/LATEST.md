@@ -8,11 +8,11 @@
 - **Issue #1238(短officeマスター検出)は誤検知としてクローズ**: 2026-11-19のrunでdevジョブが監査スクリプト到達前の`npm ci`(キャッシュ競合のEEXIST)で失敗し、通知ジョブが起票した。kanameone・cocoroはcollision 0件。以降の定期監査5回(11-27〜12-01)はすべてsuccess。
 - **書類処理は健全**(12-01 21:40 JSTのヘルスレポート): 処理済み30,466・待機中0・処理中0・エラー0・分割済み2,135、Functions 27/27稼働中。
 - **`duplicateDocumentForCustomers`**: 過去30日のERRORは0件(11-25に呼び出しの記録あり)。`processOCR`と共にACTIVE、`OCR_PROVIDER`=paddle・`SUMMARY_PROVIDER`=sarashina・`STORAGE_BUCKET`は`.firebasestorage.app`(`gcloud functions describe`で確認)。
-- **`processOCR`の900秒request timeout**: 30日で9件(11-02に3・11-18に1・11-30に1・12-01に4)。1回の起動が書類を連続処理し合計が900秒に達して打ち切られる形で、過去7日に開始した書類1,724件はすべて完了ログあり(開始のみで未完了は0件・再処理なし)。原因はログからの推測で、コード・設計意図は未確認。
+- **`processOCR`の900秒request timeout**(2026-12-01にコードとログで再確認し訂正): 30日で9件(11-02に3・11-18に1・11-30に1・12-01に4)。当初「1回の起動が書類を連続処理して900秒で打ち切られる」と書いたのは誤り。実際は、`concurrency: 1`(`processOCR.ts`の65〜77行目)で前のtickが長引く間キューで待たされたtickが、一度も実行されないまま900秒で打ち切られたもの。12-01 08:28 UTCの打ち切りは、900秒前(08:13:01)に「Starting OCR processing」のログがなく(開始は07:57:01・08:08:01・08:18:01)、他4件もtickの到着時刻(:01秒)と一致。1回の起動は最大5件(`BATCH_SIZE`)を時間予算なしで順に処理し、約10分かかることがある。過去7日に開始した書類1,724件はすべて完了ログあり(未完了0件・再処理なし)で、書類の取りこぼしは確認されない(影響は処理が数分遅れる可能性)。Cloud Run側のキューの挙動はログからの判断で、直接は未確認。`processOCR.ts`の312〜320行目のコメントとADR-0023にも同じリスクの記載あり。
 - **ヘルスレポートの`BucketNotFoundException`(`.appspot.com`)は無害**: `scripts/health-report/lib/gcp-collector.js`の`collectStorageSize`が2つのバケットを順に試し、2つ目で測れている(3.5GB)。修正不要。
 
 ### 未確認
-- 上記timeoutで打ち切られた瞬間の書類が次の起動で拾い直される経路(コード側)、`processocr_request_timeout`アラートの発火有無。
+- `processocr_request_timeout`アラートが上記の空振りtickで発火しているか(発火していれば誤報に近い)。キュー待ちのまま実行されないことの、Cloud Run側での直接確認。
 - PR #1235の本番確認: `processOCR`のリビジョンは11-12の`processocr-00098-qin`のまま(切替が未発生)。
 
 ## `processocr_stalled`アラートの誤発火を修正(2026-11-14、PR #1235マージ済み・dev/kanameoneのポリシーへ適用済み)
@@ -193,7 +193,7 @@
 | 9 | kanameone Drive Phase1の残り | クライアントの返信・入力 | `drive-export-status-report --breakdown`の件数のみ確認 | status-report |
 | 10 | 先方から「顧客」の文字が残る箇所の連絡 | かなめ様からの連絡 | 画面名を特定し、`customerName`の出力箇所の追跡で原因を確認して修正 | decision-makerからの転送 |
 | 11 | `processocr_stalled`の誤発火解消の本番確認(PR #1235。2026-12-01時点でリビジョンは`processocr-00098-qin`のまま未切替) | 次回、kanameoneでprocessocrのリビジョンが切り替わるデプロイ(Functions反映)があった時 | 反映の約30分後に、`monitoring v3 alerts`で`processocr_stalled`の新規インシデントが立っていないことを読み取りで確認。立っていれば原因を再調査(`autoClose`の47時間の件も含む) | `curl`でMonitoring APIの`alerts`(ポリシー名で絞り込み、`orderBy=open_time desc`)、またはメールの有無 |
-| 12 | `processOCR`の900秒request timeoutの増加 | 12-01に4件(11-30に1件)など件数が増える、または書類が`error`・処理中のまま残る、または`processocr_request_timeout`アラートが継続 | 打ち切り時の書類の拾い直し経路をコードで確認し、バッチの書類数・時間の上限設計を決裁者に提示(修正は指示後) | `gcloud logging read`でtimeoutの件数・日別(読み取り)、ヘルスレポートのエラー・処理中件数 |
+| 12 | `processOCR`の900秒request timeout(キュー待ちのまま実行されないtickの打ち切り)の増加 | 12-01に4件など件数が増える、または書類が`error`・処理中のまま残る、または処理の遅れの報告 | 1回の起動の書類数・時間の上限(`BATCH_SIZE`、時間予算)の設計案を決裁者に提示(修正は指示後) | `gcloud logging read`でtimeoutの件数・日別と、その900秒前の「Starting OCR processing」の有無(読み取り)、ヘルスレポートのエラー・処理中件数 |
 
 ### 却下候補（記録のみ）
 
