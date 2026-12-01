@@ -21,6 +21,8 @@ updated: 2026-11-13
 先方(kanameone)の依頼で、1枚のFAXに載る最大3名分を、詳細画面の「他の利用者用に複製」ボタンで利用者別の書類に増やす(元の書類は今の利用者のまま、グループ合計最大5名、全テナントの基本機能、自動複製は戻さない)。**仕様案は2026-11-11に先方へ送付し、2026-11-12に先方(かなめ様)が「いただいた内容でお願いします」と了承した。実装は feature ブランチ `feature/manual-fax-duplication`(2026-11-12、PR #1227としてマージ済み(`97185c5b`)、dev検証済み、kanameone反映済み)**。
 **同姓同名の件**(先方の依頼の2点目)は、2026-11-12に先方が確認の回答を返した(下記「🔄 中断点」)。利用者Aは統合済み。利用者Bは、契約終了のマスターに契約中の方の書類42件が紐づいていたと判明し、**付け替え済み**(2026-11-13、決裁者の番号単位の承認→実行→独立した再読み取りで、移す元0件・移す先42件を確認。詳細はLATEST.md)。
 
+**2026-12-01の確認(読み取りのみ)**: kanameoneの書類処理は健全(エラー・処理中・待機中0)、`duplicateDocumentForCustomers`のERROR 0件(過去30日)、Issue #1238は誤検知としてクローズ。`processOCR`の900秒timeoutが12-01に4件(書類の取りこぼしは確認されず)。条件待ち12番として追加。詳細はLATEST.md冒頭。AI側の即着手作業はなし。
+
 **完了の定義**:
 - [x] 先方(かなめ様)が仕様案に了承した(証明: 先方の返信。trigger=返信) 【2026-11-12: 窓口の担当者経由で「いただいた内容でお願いします」(複数名FAXの対応・同姓同名の件の両方)。決裁者が転送】
 - [x] 同じ入力で2回呼んでも2回目は全件skippedでdocが増えない(証明: `cd functions && PATH=/opt/homebrew/opt/node@20/bin:$PATH npx mocha --require ts-node/register test/duplicateDocumentForCustomersIntegration.test.ts` → 「冪等」「同時実行」のケースがpass、emulator起動が必要) 【2026-11-12 最終コードで再実行: `firebase emulators:exec --only firestore`上で55件pass・0件fail。実画面(ローカルemulator+vite+Playwright)でも、同じ人を選び直すと「すでに作成済みです」と出て書類が3件のまま増えないことを確認。CIでの実行は下の項目】
