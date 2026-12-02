@@ -130,3 +130,40 @@ export const ERROR_RESCUE_RETRY_AFTER_MS = 10 * 60 * 1000;
  * lastErrorRescueAt timestamp を保持。1 時間 interval 制御に使用。
  */
 export const RESCUE_STATE_DOC_PATH = 'meta/ocrRescueState' as const;
+
+/**
+ * 長尺PDFの複数tick分割実行(ADR-0033)。processOCRのtick(900秒)に収まらない書類を、
+ * ページ単位の途中保存(checkpoint)と時間予算による自主中断(yield)で複数tickにまたいで完了させる。
+ *
+ * 新規ページの着手期限: tick終了時刻のこの時間前。PaddleOCRの1ページは実測11〜35秒
+ * (2026-12-02 kanameone 57ページ書類)だが、認証取得・保存・状態更新の余裕を見込む。
+ */
+export const OCR_YIELD_RESERVE_MS = 300_000;
+
+/**
+ * 外部呼出し(PaddleOCR試行・バックオフ)のハード期限: tick終了時刻のこの時間前。
+ * yield時のFirestore状態更新に使う時間を確保する。
+ */
+export const OCR_HARD_CUTOFF_MARGIN_MS = 60_000;
+
+/**
+ * 書類をclaimする最低残り時間。これ未満ならclaimせずtickを終える。
+ * claim後のPDFダウンロード・checkpoint読込の後でも、最低1ページは処理できる余裕。
+ */
+export const OCR_CLAIM_MIN_BUDGET_MS = 360_000;
+
+/** 全ページ保存済み(OCR完了・確定待ち)の確定処理(マスター読込→結果保存→Firestore確定)に必要な残り時間の目安。 */
+export const OCR_FINALIZE_MIN_MS = 90_000;
+
+/** checkpointを再開に使える最大経過時間(採用範囲で最も新しい保存時刻から)。 */
+export const OCR_CHECKPOINT_MAX_AGE_MS = 3 * 60 * 60 * 1000;
+
+/** checkpoint対象のページ数の範囲。短い書類は1tickで終わるためStorage書込みを省く。上限超は従来動作。 */
+export const OCR_CHECKPOINT_MIN_PAGES = 8;
+export const OCR_CHECKPOINT_MAX_PAGES = 500;
+
+/** checkpoint読込の並列数。 */
+export const OCR_CHECKPOINT_READ_CONCURRENCY = 8;
+
+/** PaddleOCR 1回の試行に最低限必要な残り時間。これ未満なら試行せずyieldへ倒す(1ページの実測は11〜35秒)。 */
+export const OCR_MIN_ATTEMPT_MS = 20_000;

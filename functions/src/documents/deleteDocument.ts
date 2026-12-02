@@ -15,6 +15,7 @@ import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import * as admin from 'firebase-admin';
 import { canSafelyDeleteStorageFile } from '../storage/storageDeletionGuard';
 import { canSafelyDeleteSourceLog } from './sourceLogDeletionGuard';
+import { cleanupCheckpointsBestEffort } from '../ocr/ocrCheckpoint';
 
 const db = admin.firestore();
 const storage = admin.storage();
@@ -211,6 +212,38 @@ export const deleteDocument = onCall(
       const errMsg = error instanceof Error ? error.message : String(error);
       console.error('Failed to delete document:', errMsg);
       throw new HttpsError('internal', `Failed to delete document: ${errMsg}`);
+    }
+
+    // 7. 長尺PDFのOCR途中保存(checkpoint、ADR-0033)の削除。OCR本文を含むため、書類が消えた後に
+    // 残さない。docId単位のオブジェクトなので、Storageファイル(fileUrl)の共有ガードとは無関係に削除してよい。
+    // **書類のFirestore削除(上記6.)の後に行う**: 書類が消えれば、実行中のOCR runはページ保存の直前の
+    // 所有権確認で止まるため、一覧取得より後に新しいcheckpointが作られる窓を、確認と保存の間(1ページ分の
+    // 書き込み)まで狭められる。また、削除に時間がかかっても書類の削除自体は完了済みになる。
+    // fileUrlを持たない書類にはcheckpointが作られないためスキップする。失敗しても警告として返す。
+    if (fileUrl && typeof fileUrl === 'string') {
+      const bucketMatch = fileUrl.match(/^gs:\/\/([^/]+)\//);
+      const bucket = storage.bucket(bucketMatch ? bucketMatch[1] : undefined);
+      const checkpointWarnings = await cleanupCheckpointsBestEffort(
+        {
+          listObjectNames: async (prefix) => {
+            const [files] = await bucket.getFiles({ prefix });
+            return files.map((f) => f.name);
+          },
+          deleteObject: async (name) => {
+            await bucket.file(name).delete({ ignoreNotFound: true });
+          },
+        },
+        documentId
+      );
+      for (const warning of checkpointWarnings) {
+        console.error('Failed to delete OCR checkpoints', {
+          operation: 'deleteDocument',
+          stage: 'checkpointDelete',
+          documentId,
+          warning,
+        });
+        errors.push(warning);
+      }
     }
 
     // 部分的なエラーがあっても、ドキュメント自体は削除成功とする
