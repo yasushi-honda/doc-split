@@ -1,16 +1,20 @@
 /**
- * ocrProcessor.ts の PDFページOCRループ早期所有権チェック配線契約テスト (Issue #626)
+ * PDFページOCRループの早期所有権チェック配線契約テスト (Issue #626、ADR-0033で構造更新)
  *
- * supersededされたOCR runが、残りページのGemini API呼出しを消費し切ってから最終
- * transactionで初めて破棄される無駄を防ぐため、PDFページOCRループの各イテレーション
- * 開始時(Gemini呼出し前)に checkOcrRunStillOwned を挟んでいる。
- * processDocument自体はStorage/Gemini副作用が大きく直接呼び出せないため
- * (ocrRunGuardIntegration.test.ts / ocrProcessorOcrResultCleanupWiringContract.test.ts と
- * 同方針)、配線自体はソース文字列レベルでlock-inし、判定ロジック(checkOcrRunStillOwned
- * 自体)の実際の動作は ocrRunGuardIntegration.test.ts (emulator) で検証する。
+ * supersededされたOCR runが、残りページのOCR呼出しを消費し切ってから最終transactionで初めて
+ * 破棄される無駄を防ぐため、PDFページOCRループの各イテレーション開始時(OCR呼出し前)に
+ * 所有権チェックを挟んでいる。
+ *
+ * ADR-0033でページループを ocrProcessor.ts の processDocument から ocrPageLoop.ts に切り出した:
+ *  - ループ(ocrPageLoop.ts): 各ページで `await deps.assertStillOwned(` を `await deps.ocrPage(` より前に呼ぶ
+ *  - 所有権確認の実体(ocrProcessor.ts の processDocument 内 assertStillOwned コールバック):
+ *    `checkOcrRunStillOwned` で確認し、失われていれば OcrRunSupersededError を投げる
+ * processDocument自体はStorage/OCR副作用が大きく直接呼び出せないため、配線はソース文字列レベルで
+ * lock-inし、判定ロジック(checkOcrRunStillOwned)の動作は ocrRunGuardIntegration.test.ts (emulator)、
+ * ループの振る舞いは ocrPageLoopResume.test.ts で検証する。
  *
  * Issue #622 教訓: grep anchor をファイル全体に対して緩く書くと vacuous になりうるため、
- * PDFページループのブロックのみを extractBraceBlock で抽出してからマッチさせる。
+ * 対象ブロックのみを extractBraceBlock で抽出してからマッチさせる。
  */
 
 import { expect } from 'chai';
@@ -19,8 +23,11 @@ import { resolve } from 'path';
 import { extractBraceBlock } from './helpers/extractBraceBlock';
 
 const OCR_PROCESSOR_PATH = 'src/ocr/ocrProcessor.ts';
+const OCR_PAGE_LOOP_PATH = 'src/ocr/ocrPageLoop.ts';
 const PROCESS_DOCUMENT_ANCHOR = /export\s+async\s+function\s+processDocument\s*\(/;
-const PDF_PAGE_LOOP_ANCHOR = /for\s*\(\s*let\s+i\s*=\s*0\s*;\s*i\s*<\s*totalPages\s*;\s*i\+\+\s*\)/;
+const PAGE_LOOP_ANCHOR = /while\s*\(\s*index\s*<\s*totalPages\s*\)/;
+const ASSERT_OWNED_CALLBACK_ANCHOR = /assertStillOwned:\s*async\s*\(\s*pageNumber\s*,\s*usage\s*\)\s*=>/;
+const OCR_PAGE_CALLBACK_ANCHOR = /ocrPage:\s*async\s*\(\s*pageIndex\s*,\s*deadlineMs\s*\)\s*=>/;
 const CHECK_FN_ANCHOR = /export\s+async\s+function\s+checkOcrRunStillOwned\s*\(/;
 
 function expectSingleDefinition(source: string, pattern: RegExp, label: string): void {
@@ -28,14 +35,21 @@ function expectSingleDefinition(source: string, pattern: RegExp, label: string):
   expect(count, `${label} の定義が複数存在する場合は anchor の narrow が必要`).to.equal(1);
 }
 
-describe('ocrProcessor PDFページOCRループ早期所有権チェック配線契約 (Issue #626)', () => {
-  let pdfPageLoopBody = '';
+describe('PDFページOCRループ早期所有権チェック配線契約 (Issue #626 / ADR-0033)', () => {
+  let loopSource = '';
+  let pageLoopBody = '';
+  let assertOwnedCallbackBody = '';
+  let ocrPageCallbackBody = '';
   let checkFunctionBody = '';
 
   before(() => {
-    const absPath = resolve(process.cwd(), OCR_PROCESSOR_PATH);
-    const source = readFileSync(absPath, 'utf-8');
+    loopSource = readFileSync(resolve(process.cwd(), OCR_PAGE_LOOP_PATH), 'utf-8');
+    expectSingleDefinition(loopSource, /while\s*\(\s*index\s*<\s*totalPages\s*\)/g, 'PDFページループ');
+    const loopBody = extractBraceBlock(loopSource, PAGE_LOOP_ANCHOR, { anchorMode: 'after-match' });
+    expect(loopBody, 'PDFページループ本体の抽出に失敗した').to.not.be.null;
+    pageLoopBody = loopBody!;
 
+    const source = readFileSync(resolve(process.cwd(), OCR_PROCESSOR_PATH), 'utf-8');
     expectSingleDefinition(
       source,
       /export\s+async\s+function\s+processDocument\s*\(/g,
@@ -44,12 +58,18 @@ describe('ocrProcessor PDFページOCRループ早期所有権チェック配線
     const processDocumentBody = extractBraceBlock(source, PROCESS_DOCUMENT_ANCHOR);
     expect(processDocumentBody, 'processDocument 関数本体の抽出に失敗した').to.not.be.null;
 
-    expectSingleDefinition(processDocumentBody!, /for\s*\(\s*let\s+i\s*=\s*0/g, 'PDFページループ');
-    const loopBody = extractBraceBlock(processDocumentBody, PDF_PAGE_LOOP_ANCHOR, {
+    expectSingleDefinition(processDocumentBody!, /assertStillOwned:\s*async/g, 'assertStillOwnedコールバック');
+    const ownedBody = extractBraceBlock(processDocumentBody!, ASSERT_OWNED_CALLBACK_ANCHOR, {
       anchorMode: 'after-match',
     });
-    expect(loopBody, 'PDFページループ本体の抽出に失敗した').to.not.be.null;
-    pdfPageLoopBody = loopBody!;
+    expect(ownedBody, 'assertStillOwnedコールバック本体の抽出に失敗した').to.not.be.null;
+    assertOwnedCallbackBody = ownedBody!;
+
+    const pageBody = extractBraceBlock(processDocumentBody!, OCR_PAGE_CALLBACK_ANCHOR, {
+      anchorMode: 'after-match',
+    });
+    expect(pageBody, 'ocrPageコールバック本体の抽出に失敗した').to.not.be.null;
+    ocrPageCallbackBody = pageBody!;
 
     expectSingleDefinition(
       source,
@@ -61,39 +81,36 @@ describe('ocrProcessor PDFページOCRループ早期所有権チェック配線
     checkFunctionBody = checkBody!;
   });
 
-  it('checkOcrRunStillOwned の呼出しが extractPdfPage / ocrPass1 より前にある', () => {
-    const checkCallIdx = pdfPageLoopBody.indexOf('await checkOcrRunStillOwned(');
-    // PR3 (ADR-0023関連): extractPdfPage は毎ページ再パースを避けるため、bufferではなく
-    // ループ外で事前ロード済みの pdfDoc を受け取る形に変更した (挙動不変)。
-    const extractPdfPageIdx = pdfPageLoopBody.indexOf('await extractPdfPage(pdfDoc, i)');
-    // ADR-0025 PR6: ocrWithGemini直呼び出しはocrPass1ディスパッチャー経由に置き換わった。
-    const ocrPass1Idx = pdfPageLoopBody.indexOf("await ocrPass1(pageBuffer, 'application/pdf'");
-    expect(checkCallIdx, 'checkOcrRunStillOwned呼出しが見つからない').to.be.greaterThan(-1);
-    expect(extractPdfPageIdx, 'extractPdfPage呼出しが見つからない').to.be.greaterThan(checkCallIdx);
-    expect(ocrPass1Idx, 'ocrPass1呼出しが見つからない').to.be.greaterThan(extractPdfPageIdx);
+  it('ループ内で assertStillOwned の呼出しが ocrPage(OCR呼出し)より前にある', () => {
+    const ownedIdx = pageLoopBody.indexOf('await deps.assertStillOwned(');
+    const ocrIdx = pageLoopBody.indexOf('await deps.ocrPage(');
+    expect(ownedIdx, 'assertStillOwned呼出しが見つからない').to.be.greaterThan(-1);
+    expect(ocrIdx, 'ocrPage呼出しが見つからない').to.be.greaterThan(ownedIdx);
   });
 
-  it('ownership.ok が false の場合 OcrRunSupersededError を throw し、以降のOCR呼出しをスキップする', () => {
-    const checkCallIdx = pdfPageLoopBody.indexOf('await checkOcrRunStillOwned(');
+  it('ocrPageコールバックでは extractPdfPage が ocrPass1 より前にある(毎ページ再パースしない事前ロード済みpdfDocを使う)', () => {
+    const extractIdx = ocrPageCallbackBody.indexOf('await extractPdfPage(pdfDoc, pageIndex)');
+    const ocrPass1Idx = ocrPageCallbackBody.indexOf("await ocrPass1(pageBuffer, 'application/pdf'");
+    expect(extractIdx, 'extractPdfPage呼出しが見つからない').to.be.greaterThan(-1);
+    expect(ocrPass1Idx, 'ocrPass1呼出しが見つからない').to.be.greaterThan(extractIdx);
+  });
+
+  it('assertStillOwned は checkOcrRunStillOwned で確認し、ownership.ok が false の場合 OcrRunSupersededError を throw する', () => {
+    const checkCallIdx = assertOwnedCallbackBody.indexOf('await checkOcrRunStillOwned(');
+    expect(checkCallIdx, 'checkOcrRunStillOwned呼出しが見つからない').to.be.greaterThan(-1);
     const throwMatch = /if\s*\(\s*!ownership\.ok\s*\)\s*\{[\s\S]{0,400}?throw new OcrRunSupersededError\(/.exec(
-      pdfPageLoopBody
+      assertOwnedCallbackBody
     );
     expect(throwMatch, 'ownership.ok===false時のOcrRunSupersededError throwが見つからない').to.not.be.null;
     expect(throwMatch!.index).to.be.greaterThan(checkCallIdx);
-
-    const ocrPass1Idx = pdfPageLoopBody.indexOf("await ocrPass1(pageBuffer, 'application/pdf'");
-    expect(throwMatch!.index, 'throwはOCR呼出しより前になければ早期中断の意味がない').to.be.lessThan(
-      ocrPass1Idx
-    );
   });
 
-  it('OcrRunSupersededError の tokenUsage は中断時点までの累積値(pagesProcessed: i)を渡す', () => {
-    expect(pdfPageLoopBody).to.match(
-      /throw new OcrRunSupersededError\([\s\S]{0,400}?pagesProcessed:\s*i,?\s*\}/
-    );
-    expect(pdfPageLoopBody).to.match(/inputTokens:\s*totalInputTokens/);
-    expect(pdfPageLoopBody).to.match(/outputTokens:\s*totalOutputTokens/);
-    expect(pdfPageLoopBody).to.match(/thinkingTokens:\s*totalThinkingTokens/);
+  it('OcrRunSupersededError には中断時点までの累積消費量(usage)を渡し、ループ側が累積値を組み立てる', () => {
+    expect(assertOwnedCallbackBody).to.match(/ownership\.reason,\s*usage\s*\)/);
+    expect(loopSource).to.match(/inputTokens:\s*totalInputTokens/);
+    expect(loopSource).to.match(/outputTokens:\s*totalOutputTokens/);
+    expect(loopSource).to.match(/thinkingTokens:\s*totalThinkingTokens/);
+    expect(loopSource).to.match(/pagesProcessed:\s*pageResults\.length/);
   });
 
   it('checkOcrRunStillOwned はFirestore read失敗時に { ok: true } (継続) を返す (false positive回避)', () => {

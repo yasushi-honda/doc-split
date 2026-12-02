@@ -19,8 +19,10 @@ import {
   tryStartProcessing,
   processDocument,
   handleProcessingError,
+  applyOcrYieldTransaction,
   OcrProcessingResult,
 } from './ocrProcessor';
+import { OcrRunYieldError, computeTickBudget, canClaimWithBudget } from './ocrCheckpoint';
 import { OcrRunSupersededError, applySupersededOutcome } from './ocrRunGuard';
 import { isGroupAggregationGateOpen } from '../utils/maintenanceGate';
 // 定数は side-effect-free な constants.ts から import (#196 test drift 防止)
@@ -54,6 +56,8 @@ export interface ProcessingStats {
   skipped: number;
   /** OCR run が別の実行に所有権を奪われた/入力世代が変わったためabortした件数 (Issue #540) */
   superseded: number;
+  /** 時間予算の都合で自主中断(yield)し、pendingへ戻した件数 (ADR-0033) */
+  yielded: number;
 }
 
 /**
@@ -75,8 +79,10 @@ export const processOCR = onSchedule(
     // Cloud Run基盤自身のキューイングで1サイクルの完了を待ってから次tickを処理させる。
     concurrency: 1,
   },
-  async () => {
+  async (event) => {
     console.log('Starting OCR processing (polling)...');
+    // ADR-0033: tickの時間予算。scheduleTime(再試行でも元の値を保持)とhandler開始の早い方を基準にする。
+    const budget = computeTickBudget(event?.scheduleTime, Date.now());
 
     // GOAL.md タスクG: 集計所属変更メンテナンスゲートが閉じている間は、OCR確定処理
     // (rescue含む)を丸ごとスキップする。pending文書はそのまま残り、ゲート再開後の
@@ -95,6 +101,7 @@ export const processOCR = onSchedule(
       errors: 0,
       skipped: 0,
       superseded: 0,
+      yielded: 0,
     };
 
     try {
@@ -127,6 +134,16 @@ export const processOCR = onSchedule(
           continue;
         }
 
+        // ADR-0033: 残り時間が最低予算に満たなければ、claimせずtickを終える(未着手のpendingは次tickへ)。
+        // claimしてからyieldすると、予算ぎりぎりで書類をprocessingにしたまま進捗0で戻すことになる。
+        if (!canClaimWithBudget(budget, Date.now())) {
+          console.log('ocrBudgetSkip: remaining tick budget below claim minimum, ending this cycle', {
+            event: 'ocrBudgetSkip',
+            remainingMs: budget.tickEndMs - Date.now(),
+          });
+          break;
+        }
+
         // ドキュメント間遅延（Vertex AI配額消費を分散）
         if (stats.documentsProcessed > 0) {
           await new Promise(resolve => setTimeout(resolve, 2000));
@@ -149,7 +166,8 @@ export const processOCR = onSchedule(
             docId,
             claimedData,
             FUNCTION_NAME,
-            ocrRunId
+            ocrRunId,
+            budget
           );
 
           stats.documentsProcessed++;
@@ -158,6 +176,31 @@ export const processOCR = onSchedule(
           stats.totalOutputTokens += result.outputTokens;
           stats.totalThinkingTokens += result.thinkingTokens;
         } catch (error) {
+          if (error instanceof OcrRunYieldError) {
+            // ADR-0033: 時間予算による正常な自主中断。進捗はcheckpointに保存済みなので、
+            // retryCountを消費せずpendingへ戻し、このtickを終える(次tickで続きから再開)。
+            const outcome = await applyOcrYieldTransaction(docId, {
+              ocrRunId,
+              fileUrl: claimedData.fileUrl as string,
+              mimeType: claimedData.mimeType as string,
+            });
+            if (outcome === 'applied') {
+              stats.yielded++;
+              console.log(`ocrYield: document ${docId} yielded at ${error.pagesSaved}/${error.totalPages} pages`, {
+                event: 'ocrYield',
+                documentId: docId,
+                pagesSaved: error.pagesSaved,
+                totalPages: error.totalPages,
+              });
+            } else {
+              console.log(`ocrYield not applied for ${docId} (outcome: ${outcome})`, {
+                event: 'ocrYieldNotApplied',
+                documentId: docId,
+                outcome,
+              });
+            }
+            break;
+          }
           if (error instanceof OcrRunSupersededError) {
             // Issue #540: 別の実行に所有権が移った/入力世代が変わったための正常なabort。
             // retryCountを消費せずstatus:'error'化もしない。
@@ -188,6 +231,59 @@ export const processOCR = onSchedule(
     }
   }
 );
+
+/** applyRescueTransaction の結果: reset=pending復帰 / fatal=リトライ上限でerror確定 / noop=対象外(何も更新しない) */
+export type RescueOutcome = 'reset' | 'fatal' | 'noop';
+
+/**
+ * 1件のstuckドキュメントを救済するtransaction。
+ *
+ * 一覧取得(status==='processing' && updatedAt < 閾値)からtransaction開始までの間に、yield(pendingへ
+ * 戻る)・完了(processed)・再claim(新しいupdatedAtのprocessing)で状態が変わりうるため、
+ * transaction内で「まだprocessingかつ閾値より古い」ことを再確認し、満たさなければ何も更新しない
+ * (リトライ加算や他runの状態の上書きを防ぐ、ADR-0033)。
+ *
+ * maxInstances=1 現状でも tx で retryCount を最新値から読む必要がある:
+ * rescue 実行中に handleProcessingError が同一 doc を更新するケースで、
+ * stale な retryCount を元に +1 すると MAX_RETRY_COUNT check が off-by-one で超過可能。
+ */
+export async function applyRescueTransaction(
+  docRef: FirebaseFirestore.DocumentReference,
+  thresholdMs: number
+): Promise<RescueOutcome> {
+  return db.runTransaction(async (tx): Promise<RescueOutcome> => {
+    const fresh = await tx.get(docRef);
+    const data = fresh.data();
+    if (!fresh.exists || data?.status !== 'processing') return 'noop';
+    const updatedAtMs = (data.updatedAt as admin.firestore.Timestamp | undefined)?.toMillis?.() ?? 0;
+    if (updatedAtMs >= thresholdMs) return 'noop';
+
+    const currentRetryCount = (data.retryCount as number) || 0;
+    const newRetryCount = currentRetryCount + 1;
+
+    if (newRetryCount >= MAX_RETRY_COUNT) {
+      // #196: 無制限 pending 復帰で rescue ループが止まらなかった問題を MAX 到達で error 確定。
+      // 古い retryAfter は fix-stuck-documents --include-errors で復帰時の即スキップを招くため delete。
+      tx.update(docRef, {
+        status: 'error',
+        retryCount: newRetryCount,
+        retryAfter: admin.firestore.FieldValue.delete(),
+        lastErrorMessage: `${STUCK_RESCUE_FATAL_MESSAGE_PREFIX} (${newRetryCount}/${MAX_RETRY_COUNT})`,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      return 'fatal';
+    }
+    // retryAfter を設定しないと 429 救済直後に再処理されて連鎖する (#196)。
+    tx.update(docRef, {
+      status: 'pending',
+      retryCount: newRetryCount,
+      retryAfter: admin.firestore.Timestamp.fromMillis(Date.now() + STUCK_RESCUE_RETRY_AFTER_MS),
+      lastErrorMessage: STUCK_RESCUE_PENDING_MESSAGE,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return 'reset';
+  });
+}
 
 /**
  * processing状態で長時間スタックしたドキュメントをpendingに戻す
@@ -226,33 +322,14 @@ export async function rescueStuckProcessingDocs(): Promise<void> {
       // rescue 実行中に handleProcessingError が同一 doc を更新するケースで、
       // stale な retryCount を元に +1 すると MAX_RETRY_COUNT check が off-by-one で超過可能。
       // eslint-disable-next-line no-await-in-loop
-      const fatalReached = await db.runTransaction(async (tx) => {
-        const fresh = await tx.get(docRef);
-        const currentRetryCount = (fresh.data()?.retryCount as number) || 0;
-        const newRetryCount = currentRetryCount + 1;
+      const outcome = await applyRescueTransaction(docRef, threshold.getTime());
 
-        if (newRetryCount >= MAX_RETRY_COUNT) {
-          // #196: 無制限 pending 復帰で rescue ループが止まらなかった問題を MAX 到達で error 確定。
-          // 古い retryAfter は fix-stuck-documents --include-errors で復帰時の即スキップを招くため delete。
-          tx.update(docRef, {
-            status: 'error',
-            retryCount: newRetryCount,
-            retryAfter: admin.firestore.FieldValue.delete(),
-            lastErrorMessage: `${STUCK_RESCUE_FATAL_MESSAGE_PREFIX} (${newRetryCount}/${MAX_RETRY_COUNT})`,
-            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-          });
-          return true;
-        }
-        // retryAfter を設定しないと 429 救済直後に再処理されて連鎖する (#196)。
-        tx.update(docRef, {
-          status: 'pending',
-          retryCount: newRetryCount,
-          retryAfter: admin.firestore.Timestamp.fromMillis(Date.now() + STUCK_RESCUE_RETRY_AFTER_MS),
-          lastErrorMessage: STUCK_RESCUE_PENDING_MESSAGE,
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
-        return false;
-      });
+      if (outcome === 'noop') {
+        // ADR-0033: 一覧取得の後、transactionの前に状態が変わった(yield・完了・再claim等)。上書きしない。
+        console.log(`Skipped rescue for ${docId}: no longer stuck (state changed since scan)`);
+        continue;
+      }
+      const fatalReached = outcome === 'fatal';
 
       if (fatalReached) {
         console.error(`Marked stuck document ${docId} as error (>= ${MAX_RETRY_COUNT} retries)`);

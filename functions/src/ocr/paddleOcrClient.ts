@@ -13,6 +13,8 @@
 import { GoogleAuth } from 'google-auth-library';
 import { withRetry, RETRY_CONFIGS, type RetryConfig } from '../utils/retry';
 import { PADDLE_OCR_CONFIG } from '../utils/config';
+import { OcrDeadlineExceededError } from './ocrCheckpoint';
+import { OCR_MIN_ATTEMPT_MS } from './constants';
 
 /** 旧Gemini経路と同一shape(inputTokens/outputTokens/thinkingTokens、永続化されるpageResultsの形)を維持しつつ、
  * プロバイダ来歴(engine/modelVersion)と処理時間(processingMs)を追加で保持する。
@@ -41,7 +43,30 @@ export interface PaddleOcrDeps {
   config?: { serviceUrl: string; requestTimeoutMs: number };
   /** テスト時にRETRY_CONFIGS.paddleOcrの実待機(backoff)を回避するためのinject口。 */
   retryConfig?: RetryConfig;
+  /**
+   * ハード期限(epoch ms)。指定時は各試行のタイムアウトを `min(requestTimeoutMs, 残り時間)` に制限し、
+   * 残り時間が最低試行時間(minAttemptMs)未満なら試行せず OcrDeadlineExceededError で打ち切る
+   * (長尺PDFの複数tick分割実行、ADR-0033)。未指定なら従来どおり。
+   */
+  deadlineMs?: number;
+  /** 期限判定に使う最低試行時間(既定 OCR_MIN_ATTEMPT_MS)。テストで短縮するための注入口。 */
+  minAttemptMs?: number;
 }
+
+/** promiseが期限(ms)内に完了しなければ DeadlineAbort で打ち切る。元のpromiseの後続のrejectは無害化する。 */
+function raceWithDeadline<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new DeadlineAbort(`PaddleOCR authentication exceeded the hard deadline`)), Math.max(0, ms));
+  });
+  promise.catch(() => undefined);
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+/** 期限による打切りをwithRetryに再試行させないための内部マーカー(codeを持たず非一時的エラーとして扱われる)。 */
+class DeadlineAbort extends Error {}
 
 let cachedAuth: GoogleAuth | undefined;
 function getDefaultAuth(): GoogleAuth {
@@ -84,60 +109,113 @@ export async function ocrWithPaddle(
   const fetchImpl = deps.fetchImpl ?? fetch;
   const getAuthHeaders = deps.getAuthHeaders ?? getDefaultAuthHeaders;
 
-  return withRetry(async () => {
-    const authHeaders = await getAuthHeaders(audience);
+  const { deadlineMs } = deps;
+  const minAttemptMs = deps.minAttemptMs ?? OCR_MIN_ATTEMPT_MS;
 
-    let response: Response;
-    try {
-      response = await fetchImpl(endpoint, {
-        method: 'POST',
-        headers: { ...authHeaders, 'Content-Type': mimeType },
-        body: buffer,
-        signal: AbortSignal.timeout(requestTimeoutMs),
-      });
-    } catch (err) {
-      // AbortSignal.timeout()由来の中断はDOMException(name==='TimeoutError')として
-      // 投げられる(Node 20実測確認済み)。isTransientError()のTRANSIENT_ERROR_CODES
-      // ('ETIMEDOUT'含む)に載せるため変換する。
-      if (err instanceof Error && err.name === 'TimeoutError') {
-        const timeoutError = new Error(
-          `PaddleOCR request timed out after ${requestTimeoutMs}ms (page ${pageNumber ?? 1})`
-        ) as Error & { code: string };
-        timeoutError.code = 'ETIMEDOUT';
-        throw timeoutError;
+  try {
+    return await withRetry(async () => {
+      // ハード期限: 残り時間が最低試行時間未満なら、試行(認証取得を含む)を始めずに打ち切る
+      if (deadlineMs !== undefined) {
+        const remainingMs = deadlineMs - Date.now();
+        if (remainingMs < minAttemptMs) {
+          throw new DeadlineAbort(`PaddleOCR deadline reached before attempt (remaining ${Math.max(0, remainingMs)}ms)`);
+        }
       }
-      throw err;
+
+      // 認証(IDトークン取得)もハード期限に含める: 遅れた場合に、期限後にリクエストを始めたり、
+      // yield時の状態更新のために確保した時間に食い込んだりしないようにする。
+      const authHeaders =
+        deadlineMs !== undefined
+          ? await raceWithDeadline(getAuthHeaders(audience), deadlineMs - Date.now())
+          : await getAuthHeaders(audience);
+
+      // 認証の後に、残り時間で各試行のタイムアウトを決める
+      let attemptTimeoutMs = requestTimeoutMs;
+      if (deadlineMs !== undefined) {
+        const remainingMs = deadlineMs - Date.now();
+        if (remainingMs < minAttemptMs) {
+          throw new DeadlineAbort(`PaddleOCR deadline reached after authentication (remaining ${Math.max(0, remainingMs)}ms)`);
+        }
+        attemptTimeoutMs = Math.min(requestTimeoutMs, remainingMs);
+      }
+
+      /** AbortSignal.timeout()由来の中断(DOMException name==='TimeoutError')を分類して投げ直す。 */
+      const rethrowTimeout = (err: unknown): never => {
+        // AbortSignal.timeout()由来の中断はDOMException(name==='TimeoutError')として
+        // 投げられる(Node 20実測確認済み)。isTransientError()のTRANSIENT_ERROR_CODES
+        // ('ETIMEDOUT'含む)に載せるため変換する。
+        if (err instanceof Error && err.name === 'TimeoutError') {
+          // 期限で短縮されたタイムアウトが原因なら、通常のタイムアウトではなく期限切れとして扱う。
+          // 最終試行では次の試行で期限判定されないため、ここで変換しないと一時的エラーとして
+          // retryCountを消費してしまう(保存済みの進捗がある場合はyieldに変換できる)。
+          if (deadlineMs !== undefined && attemptTimeoutMs < requestTimeoutMs) {
+            throw new DeadlineAbort(
+              `PaddleOCR attempt hit the hard deadline after ${attemptTimeoutMs}ms (page ${pageNumber ?? 1})`
+            );
+          }
+          const timeoutError = new Error(
+            `PaddleOCR request timed out after ${attemptTimeoutMs}ms (page ${pageNumber ?? 1})`
+          ) as Error & { code: string };
+          timeoutError.code = 'ETIMEDOUT';
+          throw timeoutError;
+        }
+        throw err;
+      };
+
+      // ヘッダ受信後のレスポンス本文の読み取り中にも、同じシグナルが発火しうる
+      // (その場合はfetchのcatchの外で拒否されるため、ここでも同じ分類を適用する)
+      const signal = AbortSignal.timeout(attemptTimeoutMs);
+      let response: Response;
+      try {
+        response = await fetchImpl(endpoint, {
+          method: 'POST',
+          headers: { ...authHeaders, 'Content-Type': mimeType },
+          body: buffer,
+          signal,
+        });
+      } catch (err) {
+        return rethrowTimeout(err);
+      }
+
+      if (!response.ok) {
+        const payload: PaddleOcrErrorPayload = await response.json().catch((err: unknown) => {
+          if (err instanceof Error && err.name === 'TimeoutError') return rethrowTimeout(err);
+          return {};
+        });
+        const message = [
+          `PaddleOCR request failed: ${response.status}`,
+          payload.error?.code,
+          payload.error?.message,
+        ]
+          .filter(Boolean)
+          .join(' ');
+        const httpError = new Error(message) as Error & { status: number };
+        httpError.status = response.status;
+        throw httpError;
+      }
+
+      let json: { text: string; engine: string; modelVersion: string; processingMs: number };
+      try {
+        json = (await response.json()) as typeof json;
+      } catch (err) {
+        return rethrowTimeout(err);
+      }
+
+      return {
+        text: json.text,
+        inputTokens: 0,
+        outputTokens: 0,
+        thinkingTokens: 0,
+        engine: json.engine,
+        modelVersion: json.modelVersion,
+        processingMs: json.processingMs,
+      };
+    }, deps.retryConfig ?? RETRY_CONFIGS.paddleOcr);
+  } catch (err) {
+    if (err instanceof DeadlineAbort) {
+      // retry の外側で変換する(一時的エラー扱いのまま、withRetryには再試行させない)
+      throw new OcrDeadlineExceededError(`${err.message} (page ${pageNumber ?? 1})`);
     }
-
-    if (!response.ok) {
-      const payload: PaddleOcrErrorPayload = await response.json().catch(() => ({}));
-      const message = [
-        `PaddleOCR request failed: ${response.status}`,
-        payload.error?.code,
-        payload.error?.message,
-      ]
-        .filter(Boolean)
-        .join(' ');
-      const httpError = new Error(message) as Error & { status: number };
-      httpError.status = response.status;
-      throw httpError;
-    }
-
-    const json = (await response.json()) as {
-      text: string;
-      engine: string;
-      modelVersion: string;
-      processingMs: number;
-    };
-
-    return {
-      text: json.text,
-      inputTokens: 0,
-      outputTokens: 0,
-      thinkingTokens: 0,
-      engine: json.engine,
-      modelVersion: json.modelVersion,
-      processingMs: json.processingMs,
-    };
-  }, deps.retryConfig ?? RETRY_CONFIGS.paddleOcr);
+    throw err;
+  }
 }

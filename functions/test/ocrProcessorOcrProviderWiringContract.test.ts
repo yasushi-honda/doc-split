@@ -61,8 +61,10 @@ describe('ocrProcessor Pass1(OCR)配線契約 (ADR-0025 PR6、ADR-0029)', () => 
   it('processDocument 本体で PDFループ・非PDF分岐の両方が ocrPass1( を呼んでいる(provider引数なし)', () => {
     const matches = processDocumentBody.match(/await ocrPass1\(/g) ?? [];
     expect(matches.length, 'PDFページ分岐・画像分岐の計2箇所でocrPass1を呼ぶ想定').to.equal(2);
+    // ADR-0033: ページループは ocrPageLoop.ts に切り出し、ocrPageコールバックから呼ぶ。
+    // 長尺PDFのハード期限(deadlineMs)を第4引数で渡す。
     expect(processDocumentBody, 'PDFページ分岐の呼出しシグネチャが変わっている').to.match(
-      /await ocrPass1\(pageBuffer,\s*'application\/pdf',\s*pageNumber\)/
+      /await ocrPass1\(pageBuffer,\s*'application\/pdf',\s*pageNumber,\s*deadlineMs\)/
     );
     expect(processDocumentBody, '画像分岐の呼出しシグネチャが変わっている').to.match(
       /await ocrPass1\(buffer,\s*mimeType\)/
@@ -76,13 +78,21 @@ describe('ocrProcessor Pass1(OCR)配線契約 (ADR-0025 PR6、ADR-0029)', () => 
   });
 
   // 契約2: 返されたモデル版が保存される
-  it('PDFループ・非PDF分岐の両方で ocrPass1 呼出し直後に pass1ModelVersion を更新している', () => {
-    const matches = processDocumentBody.match(/pass1ModelVersion\s*=\s*result\.modelVersion;/g) ?? [];
+  it('PDFループ・非PDF分岐の両方で、OCR結果のモデル版が pass1ModelVersion に反映される', () => {
+    // 画像分岐: ocrPass1の結果から直接更新する
+    const imageMatches = processDocumentBody.match(/pass1ModelVersion\s*=\s*result\.modelVersion;/g) ?? [];
+    expect(imageMatches.length, '画像分岐でpass1ModelVersionを更新する想定').to.equal(1);
+    // PDF分岐(ADR-0033): ページループ関数の戻り値(最後に使ったOCRのモデル版)から更新する
     expect(
-      matches.length,
-      'PDFページ分岐・画像分岐の計2箇所でpass1ModelVersionを更新する想定。' +
-        '片方でも欠落するとその経路のprovenance(ocrExtraction.version)が既定値のまま取り残される'
-    ).to.equal(2);
+      processDocumentBody,
+      'PDFページ分岐でループ結果のpass1ModelVersionが反映されないと、provenance(ocrExtraction.version)が既定値のまま取り残される'
+    ).to.match(/pass1ModelVersion\s*=\s*loop\.pass1ModelVersion;/);
+    // ループ内: 各ページのOCR結果のモデル版を記録している
+    const loopSource = readFileSync(resolve(process.cwd(), 'src/ocr/ocrPageLoop.ts'), 'utf-8');
+    expect(
+      loopSource,
+      'ページループがOCR結果のモデル版を記録していない'
+    ).to.match(/pass1ModelVersion\s*=\s*result\.modelVersion;/);
   });
 
   it('buildOcrExtractionUpdatePayload には modelId: pass1ModelVersion が渡る', () => {

@@ -12,6 +12,14 @@ documentation:
     この事例では文書は最終的に`processed`まで自動回復した(取込から完了まで約17分)が、
     自動回復するかは保証されない。
 
+    2026-12-02、kanameoneで57ページの文書により再発した。再試行のたびに1ページ目から処理し直す
+    ため、約46ページを超える文書は何度でも900秒に達し、完了しなかった。ADR-0033で、約8ページ以上の
+    PDFはページ単位の途中保存(`ocr-checkpoints/`)と時間予算による自主中断(yield)を導入し、
+    複数のtickにまたいで完了させる。**導入後、このアラートが発火するのは例外時のみ**になる
+    (1ページの処理が予備時間を超えた場合など)。保存済みのページは失われず、次のtickで続きから
+    再開する。導入後に発火したら、下の(1)〜(2)に加え、`ocrYield`・`ocrResume`のログ(ログ本文に
+    その語を含む。`textPayload:"ocrResume"`のようにテキストで検索する)で、その文書が再開できているかを確認する。
+
     対応: (1) 強制終了された文書自身は`phaseTimings`ログ(処理完了後にのみ出力)を残さない。
     Cloud Loggingで504の時刻(アラートのincident時刻)の直前に出力された
     `Processing document: <docId>`(文書ごとの処理開始ログ、ページループの前に出力)のうち、
@@ -19,7 +27,9 @@ documentation:
     `status:'processing'`のまま滞留している文書を探す。(2) その文書の`status`が`processed`まで
     進んだか、`processing`のまま固着していないかをFirestoreで確認する(固着は
     `rescueStuckProcessingDocs`が閾値経過後に救済する)。(3) 繰り返し発生する場合は、
-    1ページあたりの処理時間の短縮(CPU増設等)や処理の分割を検討する。
+    1ページあたりの処理時間の短縮(CPU増設等)を検討する。処理の分割(複数tickへの持ち越し)は
+    ADR-0033で導入済みのため、`ocrYield`が出ているのに完了しない場合は、checkpointの保存・
+    読み取り(`[ocrCheckpoint]`ログ、`errors`の`checkpointCleanup`)を確認する。
 
     注意: `httpRequest.status=(499 OR 504)`はCloud Runが返す504・499全般に一致する。processOCRは
     Cloud Schedulerが起動する内部ジョブであり、その大半は900秒のrequest timeout由来

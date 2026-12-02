@@ -31,9 +31,10 @@ describe('集計所属変更メンテナンスゲート配線契約 (GOAL.md タ
 
     // onSchedule(第1引数: optionsオブジェクト, 第2引数: asyncハンドラ)のうち、
     // 第2引数のハンドラ本体自体を抽出する(optionsオブジェクトの{}を誤って拾わないよう、
-    // async () => { のasyncキーワード位置をanchorにする)
+    // async (event) => { のasyncキーワード位置をanchorにする。ADR-0033でtickの時間予算を計算するため
+    // ハンドラはscheduleTimeを持つeventを受け取る)
     expectSingleDefinition(source, /export const processOCR = onSchedule\(/g, 'processOCR');
-    const handlerAnchor = /async \(\) => \{/;
+    const handlerAnchor = /async \(event\) => \{/;
     const handlerBody = extractBraceBlock(source, handlerAnchor);
     expect(handlerBody, 'processOCRハンドラ本体の抽出に失敗した').to.not.be.null;
     expect(handlerBody, 'ハンドラ内でゲートチェックが呼ばれていない').to.match(GATE_CHECK_PATTERN);

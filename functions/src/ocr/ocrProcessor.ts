@@ -73,6 +73,8 @@ import {
   shouldSkipSuccessCleanup,
   type OcrResultStorageAdapter,
 } from './ocrResultCleanup';
+import { runPdfPageLoop, type CheckpointStore } from './ocrPageLoop';
+import type { OcrTickBudget } from './ocrCheckpoint';
 
 // #267: buildPageResult / 型は ./buildPageResult モジュールに移設。
 // #278: 型名 PageOcrResult → RawPageOcrResult にリネーム (shared/types.ts の post-processed
@@ -186,7 +188,12 @@ export async function processDocument(
   docId: string,
   docData: FirebaseFirestore.DocumentData,
   functionName: string,
-  ocrRunId: string
+  ocrRunId: string,
+  /**
+   * tickの時間予算(ADR-0033)。指定時、長尺PDF(OCR_CHECKPOINT_MIN_PAGES以上)はページ単位で
+   * 途中保存し、予算が尽きたら OcrRunYieldError で自主中断する。未指定なら従来どおり。
+   */
+  budget?: OcrTickBudget
 ): Promise<OcrProcessingResult> {
   console.log(`Processing document: ${docId}`);
   const phaseStart = Date.now();
@@ -240,6 +247,8 @@ export async function processDocument(
   let totalInputTokens = 0;
   let totalOutputTokens = 0;
   let totalThinkingTokens = 0;
+  /** 完了後に削除するcheckpointオブジェクト名(ADR-0033)。再利用・画像経路では空。 */
+  let checkpointObjectNames: string[] = [];
 
   if (reuseCheck.reusable && existingPageResults) {
     console.log(
@@ -267,8 +276,12 @@ export async function processDocument(
     const filePath = fileUrl.replace(`gs://${bucket.name}/`, '');
     const file = bucket.file(filePath);
 
+    // 入力PDFのgenerationを固定して読む(ADR-0033): checkpointの再利用可否を「同じ入力か」で判定する。
+    // 取得できなければ空文字とし、checkpointを使わない(従来動作)。
+    const [fileMetadata] = await withRetry(() => file.getMetadata(), RETRY_CONFIGS.storage);
+    const inputGeneration = fileMetadata.generation !== undefined ? String(fileMetadata.generation) : '';
     const [buffer] = await withRetry(
-      () => file.download(),
+      () => (inputGeneration ? bucket.file(filePath, { generation: inputGeneration }) : file).download(),
       RETRY_CONFIGS.storage
     );
     const mimeType = docData.mimeType as string;
@@ -279,46 +292,53 @@ export async function processDocument(
 
       console.log(`PDF has ${totalPages} pages`);
 
-      for (let i = 0; i < totalPages; i++) {
-        const pageNumber = i + 1;
-
-        // Issue #626: 各ページのGemini呼出し前に軽量な所有権チェックを行う。最終transaction
-        // (evaluateOcrRunOwnershipによる検証)と同じ判定基準だが、ここで先に検知することで
-        // supersededされたrunが残りページ分のGemini APIコストを消費し切ってから最終
-        // transactionで結果を破棄する無駄を防ぐ。最終transactionのガードは
-        // defense-in-depthとして引き続き必要 (このチェックはbest-effort最適化)。
-        const ownership = await checkOcrRunStillOwned(
-          docRef,
-          ownershipExpectation,
-          docId,
-          functionName
-        );
-        if (!ownership.ok) {
-          throw new OcrRunSupersededError(
-            `OCR run for document ${docId} superseded during page OCR loop (page ${pageNumber}/${totalPages}, reason: ${ownership.reason}), aborting remaining pages`,
-            docId,
-            ownership.reason,
-            {
-              inputTokens: totalInputTokens,
-              outputTokens: totalOutputTokens,
-              thinkingTokens: totalThinkingTokens,
-              pagesProcessed: i,
+      // ADR-0033: ページループは ocrPageLoop.ts に切り出した(OCR・時計・Storage・所有権確認を注入)。
+      const loop = await runPdfPageLoop(
+        {
+          ocrPage: async (pageIndex, deadlineMs) => {
+            const pageNumber = pageIndex + 1;
+            const pageBuffer = await extractPdfPage(pdfDoc, pageIndex);
+            return await ocrPass1(pageBuffer, 'application/pdf', pageNumber, deadlineMs);
+          },
+          assertStillOwned: async (pageNumber, usage) => {
+            // Issue #626: 各ページのOCR呼出し前に軽量な所有権チェックを行う。最終transaction
+            // (evaluateOcrRunOwnershipによる検証)と同じ判定基準だが、ここで先に検知することで
+            // supersededされたrunが残りページ分のOCRコストを消費し切ってから最終
+            // transactionで結果を破棄する無駄を防ぐ。最終transactionのガードは
+            // defense-in-depthとして引き続き必要 (このチェックはbest-effort最適化)。
+            const ownership = await checkOcrRunStillOwned(
+              docRef,
+              ownershipExpectation,
+              docId,
+              functionName
+            );
+            if (!ownership.ok) {
+              throw new OcrRunSupersededError(
+                `OCR run for document ${docId} superseded during page OCR loop (page ${pageNumber}/${totalPages}, reason: ${ownership.reason}), aborting remaining pages`,
+                docId,
+                ownership.reason,
+                usage
+              );
             }
-          );
+          },
+          now: () => Date.now(),
+          store: inputGeneration ? createDefaultCheckpointStore(bucket) : undefined,
+          log: (message, fields) => console.log(`[ocrCheckpoint] ${message}`, fields ?? {}),
+        },
+        {
+          docId,
+          ocrRunId,
+          totalPages,
+          expectation: { fileUrl, mimeType, inputGeneration },
+          budget,
         }
-
-        console.log(`Processing page ${pageNumber}/${totalPages}`);
-
-        const pageBuffer = await extractPdfPage(pdfDoc, i);
-        const result = await ocrPass1(pageBuffer, 'application/pdf', pageNumber);
-        pass1ModelVersion = result.modelVersion;
-
-        pageResults.push(buildPageResult(result, pageNumber, `Page ${pageNumber}/${totalPages}`));
-
-        totalInputTokens += result.inputTokens;
-        totalOutputTokens += result.outputTokens;
-        totalThinkingTokens += result.thinkingTokens;
-      }
+      );
+      pageResults = loop.pageResults;
+      totalInputTokens = loop.totalInputTokens;
+      totalOutputTokens = loop.totalOutputTokens;
+      totalThinkingTokens = loop.totalThinkingTokens;
+      if (loop.pass1ModelVersion !== null) pass1ModelVersion = loop.pass1ModelVersion;
+      checkpointObjectNames = loop.checkpointObjectNames;
     } else {
       const result = await ocrPass1(buffer, mimeType);
       pass1ModelVersion = result.modelVersion;
@@ -604,6 +624,9 @@ export async function processDocument(
   // (OCR結果がFirestore本体にインライン保持されている)配下の全オブジェクトを孤児と
   // みなして削除する。
   await cleanupOrphanedOcrResultObjects(docId, ocrRunId, ocrResultUrl ? ocrRunId : null, functionName);
+  // ADR-0033: 確定後、この処理で採用・保存したcheckpointだけを削除する(best-effort)。prefix全体は
+  // 消さない: 後続の再処理runが保存した進捗を巻き込まないため。取り残された孤児は有効期限で採用されなくなる。
+  await deleteCheckpointObjects(docId, checkpointObjectNames, functionName);
   markPhase('cleanupMs');
 
   console.log(`[ocrProcessor] phaseTimings for ${docId}`, {
@@ -1148,9 +1171,11 @@ interface OcrPass1Result {
 async function ocrPass1(
   buffer: Buffer,
   mimeType: string,
-  pageNumber?: number
+  pageNumber?: number,
+  /** ハード期限(epoch ms、ADR-0033)。長尺PDFの複数tick分割実行でのみ渡される。 */
+  deadlineMs?: number
 ): Promise<OcrPass1Result> {
-  const result = await ocrWithPaddle(buffer, mimeType, pageNumber);
+  const result = await ocrWithPaddle(buffer, mimeType, pageNumber, { deadlineMs });
   return {
     text: result.text,
     inputTokens: result.inputTokens,
@@ -1294,6 +1319,121 @@ function createDefaultOcrResultStorageAdapter(): OcrResultStorageAdapter {
       );
     },
   };
+}
+
+/**
+ * checkpoint(ADR-0033)用のStorageアダプタ。readObjectは「存在しない・JSONとして不正」をnullで返し、
+ * 一時障害は既存のstorageリトライ設定で再試行したうえで投げる(握りつぶして1ページ目からやり直さない)。
+ * createObjectは `ifGenerationMatch: 0` での作成のみ。既に存在する(412)場合は、応答喪失後の
+ * 再試行など同じrunによる同一内容の再作成とみなして成功扱いにする。
+ */
+function createDefaultCheckpointStore(bucket: ReturnType<typeof storage.bucket>): CheckpointStore {
+  return {
+    async listObjectNames(prefix: string): Promise<string[]> {
+      const [files] = await withRetry(() => bucket.getFiles({ prefix }), RETRY_CONFIGS.storage);
+      return files.map((f) => f.name);
+    },
+    async readObject(name: string): Promise<unknown | null> {
+      let contents: Buffer;
+      try {
+        [contents] = await withRetry(() => bucket.file(name).download(), RETRY_CONFIGS.storage);
+      } catch (err) {
+        if ((err as { code?: number }).code === 404) return null;
+        throw err;
+      }
+      try {
+        return JSON.parse(contents.toString('utf-8')) as unknown;
+      } catch {
+        return null;
+      }
+    },
+    async deleteObject(name: string): Promise<void> {
+      await withRetry(() => bucket.file(name).delete({ ignoreNotFound: true }), RETRY_CONFIGS.storage);
+    },
+    async createObject(name: string, body: string): Promise<void> {
+      try {
+        await withRetry(
+          () =>
+            bucket.file(name).save(body, {
+              contentType: 'application/json',
+              resumable: false,
+              preconditionOpts: { ifGenerationMatch: 0 },
+            }),
+          RETRY_CONFIGS.storage
+        );
+      } catch (err) {
+        if ((err as { code?: number }).code === 412) return;
+        throw err;
+      }
+    },
+  };
+}
+
+/** 確定後に、この処理で採用・保存したcheckpointオブジェクトを削除する。失敗しても結果は巻き戻さない。 */
+async function deleteCheckpointObjects(
+  docId: string,
+  objectNames: string[],
+  functionName: string
+): Promise<void> {
+  if (objectNames.length === 0) return;
+  const bucket = storage.bucket();
+  for (const name of objectNames) {
+    try {
+      await withRetry(() => bucket.file(name).delete({ ignoreNotFound: true }), RETRY_CONFIGS.storage);
+    } catch (err) {
+      await safeLogError({
+        error: err instanceof Error ? err : new Error(String(err)),
+        source: 'ocr',
+        functionName: `${functionName}:checkpointCleanup`,
+        documentId: docId,
+      });
+    }
+  }
+}
+
+/** applyOcrYieldTransaction の結果 */
+export type OcrYieldOutcome = 'applied' | 'not-owner' | 'failed';
+
+/**
+ * OcrRunYieldError(時間予算による自主中断)を受けて、書類を processing から pending に戻す (ADR-0033)。
+ *
+ * この実行がまだ所有者(evaluateOcrRunOwnership が ok)のときだけ書く。retryCount・retryAfter・
+ * lastErrorMessage は触らない(正常な中断であり、リトライを消費しない)。一時的なFirestore失敗は
+ * 既存の外側リトライで防御する。結果を区別して返し、呼出元は 'applied' のときだけ yield を
+ * 記録する。'failed' のときは書類が processing のまま残り、rescueStuckProcessingDocs が救済する。
+ */
+export async function applyOcrYieldTransaction(
+  docId: string,
+  expectation: OcrRunExpectation
+): Promise<OcrYieldOutcome> {
+  const docRef = db.doc(`documents/${docId}`);
+  try {
+    return await withBackoffRetry(
+      () =>
+        db.runTransaction(async (tx): Promise<OcrYieldOutcome> => {
+          const snap = await tx.get(docRef);
+          if (!snap.exists) return 'not-owner';
+          const ownership = evaluateOcrRunOwnership(snap.data() ?? {}, expectation);
+          if (!ownership.ok) return 'not-owner';
+          tx.update(docRef, {
+            status: 'pending',
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+          return 'applied';
+        }),
+      OCR_TX_RETRY_ATTEMPTS,
+      OCR_TX_RETRY_BASE_DELAY_MS,
+      isRetryableFirestoreError
+    );
+  } catch (err) {
+    await safeLogError({
+      error: err instanceof Error ? err : new Error(String(err)),
+      source: 'ocr',
+      functionName: 'processOCR:ocrYieldTransaction',
+      documentId: docId,
+    });
+    return 'failed';
+  }
 }
 
 /**
