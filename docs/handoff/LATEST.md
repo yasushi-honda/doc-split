@@ -26,8 +26,8 @@
 ### 12-01の記述の訂正
 - 12-01に「`processOCR`の900秒timeout 4件は、キュー待ちのまま実行されなかったtickの打ち切り」と書いたが、**12-02の発火は実行中の打ち切り(57ページの書類)だった**。12-01の4件が同じ原因だったかは、リクエスト単位の直接確認ができておらず**未確認**。次の節の「キュー待ち」の記述は、確定ではなく仮説として読むこと。
 
-### 判断待ち・未実施
-1. **監視アラート説明文の本番反映**: `scripts/monitoring-templates/alert-processocr-request-timeout.yaml`の説明文を更新したが、アラートポリシーへの反映には`scripts/setup-log-based-metrics.sh`等の再実行が必要(コードのデプロイとは別、dev・kanameone未反映)。現行定義を退避→完全な定義で更新する手順(`--policy-from-file`は書かなかったフィールドを消すため、11-14の手順ミスを参照)。
+### 判断待ち・未実施(1は完了済み)
+1. **監視アラート説明文の本番反映(2026-12-02、完了)**: `processocr_request_timeout`の説明文(`alert-processocr-request-timeout.yaml`)を、dev・kanameoneの既存ポリシーへ反映した(cocoroは停止中のため対象外)。**`gcloud alpha monitoring policies update <policy> --documentation-from-file=<説明文> --documentation-format=text/markdown`で説明文だけを差し替えた**(`--policy-from-file`は書かなかったフィールドを消すため使わない。11-14の手順ミスを避けられる)。更新前に現行定義(`describe`のJSON)を退避し、更新後に`describe`で比較: **差分は`documentation`のみ**(`name`・`displayName`・`enabled`・`combiner`・`alertStrategy`・`userLabels`・`notificationChannels`・`conditions`は全て一致)。dev→kanameoneの順、kanameoneは決裁者の番号単位の承認後。検知・通知の動作には影響しない。`setup-log-based-metrics.sh`は既存ポリシーを変更しないため、今後の説明文だけの変更も同じ手順で反映する。
 2. **バケットのlifecycle**: 取り残されたcheckpoint(OCR本文を含む)の恒久削除は、バケットのlifecycle設定(`ocr-checkpoints/`、1日程度)に依存する。本番側の設定のため未実施。
 3. **待ち行列の公平性**: pendingの取得は`processedAt`昇順の先頭5件のため、yieldした書類が次のtickでも先頭で再開され、完了まで後ろの書類が待つ(例: 500ページ×35秒で約5時間)。従来は完了しない同じ書類が永久に先頭を占有していたため悪化ではない。対策案は、yield時に短い`retryAfter`を設定して1tickおきに他の書類へ譲ること(承認済み設計の変更になるため、発生が確認されてから別PRで判断する)。
 4. **kanameoneの実運用での確認**: 次に46ページ超の書類が来たとき、`ocrYield`・`ocrResume`・`Processing page N/total`のログが出て、`processed`まで進むことを読み取りで確認する(trigger=長尺書類の流入)。
