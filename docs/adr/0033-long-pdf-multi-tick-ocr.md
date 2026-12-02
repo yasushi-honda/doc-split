@@ -61,6 +61,18 @@ stateDiagram-v2
 - **手動再処理とcheckpoint**: FEの手動再処理は`pageResults`をクリアするが、3時間以内に残ったcheckpointは再利用されうる(通常、手動再処理は処理完了後のやり直しで、その時点ではcheckpointは削除済み)。手動再処理でcheckpointを無効化するには、バックエンドが見分ける印(新フィールド)とFEの`getReprocessClearFields`の変更が要るため、本ADRでは行わない。
 - **1ページが予備時間を超えると504になりうる**: ハード期限で各試行を打ち切るが、Cloud Run側の遅延などで504になる可能性はゼロにならない。
 - **取り残されたcheckpoint**: 失敗が続いて残ったオブジェクトは、3時間を過ぎると採用されないが、削除はされない(書類が削除された場合は`deleteDocument`が削除する)。checkpointはOCR本文を含み、`ocr-results`と同等の機微度。バケットのライフサイクルによる自動削除の設定は、別途確認する。
+
+  **対策(2026-12-02)**: バケットのlifecycleで、`ocr-checkpoints/`配下の1日経過したオブジェクトを自動削除する(`scripts/storage-lifecycle/ocr-checkpoints.json`、`matchesPrefix`で`ocr-checkpoints/`のみ)。反映と削除は非同期(設定の反映に最大24時間)。ソフト削除(7日)が有効なバケットでは、削除後も7日間は復元可能な状態で残る。
+  - **前提**: lifecycleはオブジェクト単位の作成時刻で削除し、書類単位の無活動は表現できない。1つの書類の処理が1日以上続くと、1ページ目のcheckpointが先に消えて再開できなくなりうる。設計上の最大(500ページ×35秒で約5時間)に対して十分な余裕があるため、1日とした。
+  - **適用手順**(環境ごと。kanameoneは決裁者の番号単位の承認後。環境別gcloud操作の規約は`.claude/rules/gcloud-multi-client-ops.md`):
+    1. 環境を切り替える(`./scripts/switch-client.sh <env>`、`gcloud config configurations list`で確認)。AIのシェルは`switch-client.sh`では切り替わらないため、`--project`・`--account`を明示する。
+    2. 設定ファイルを機械的に検証する: ルールは1件、条件は`age`=1と`matchesPrefix`=`["ocr-checkpoints/"]`のみ(**`matchesPrefix`の抜けは、バケット全体の1日以上前のオブジェクトの削除につながる**)。
+    3. 既存のlifecycleを確認する(`gcloud storage buckets describe gs://<バケット> --format="json(lifecycle_config)"`)。ルールがある場合は、置換されるかを確認し、既存ルールを含めた完全なファイルを渡す(公式ドキュメントに置換の記載なし)。
+    4. 適用する: `gcloud storage buckets update gs://<バケット> --lifecycle-file=scripts/storage-lifecycle/ocr-checkpoints.json`。
+    5. `describe`で設定内容と、ソフト削除設定が不変であることを確認する。
+    6. 環境を戻す(`./scripts/switch-client.sh dev`)。
+  - **正例の確認(積極的な確認、kanameone適用の前提)**: 「`processed/`などが消えていない」だけでは、削除がまだ走っていない段階でも通ってしまう。dev適用時に、試験用の合成オブジェクト2つを置いた(`ocr-checkpoints/lifecycle-probe/probe.json`=削除されるはず、`ocr-checkpoints-control/probe.json`=接頭辞の境界の対照で残るはず、2026-12-02 07:40 UTC作成)。作成から1日以上(翌日の夜以降)に、前者が通常の一覧から消え(`gcloud storage ls --soft-deleted`で復元可能な状態として見える)、後者が残っていることを確認してから、kanameoneへ適用する。
+  - 適用状況: dev適用済み(2026-12-02)。kanameone未適用。新規クライアントの納品(`setup-tenant.sh`)への組込みは未対応。
 - 毎tick、入力PDF全体のダウンロードとパースは行う。
 - 保存失敗に伴うエラー(Storageの権限不備など)は、元のエラーの分類に従う。恒久的な失敗は`status:'error'`になる。
 - **長尺書類が待ち行列の先頭を占有する**: pendingの取得は`processedAt`の昇順で先頭5件のため、yieldした書類は`processedAt`も再試行条件も変わらず、次のtickでも先頭で再開される。その書類が完了するまで(例: 500ページ×35秒で約5時間)、後ろの新しい書類が待たされる。従来は、完了しない同じ書類が永久に先頭を占有していたため悪化ではないが、公平性は未対応。対策案(未実施): yield時に短い`retryAfter`を設定して1 tickおきに他の書類へ譲る。`retryAfter`の意味づけの変更を伴うため、決裁者の判断を待つ。
