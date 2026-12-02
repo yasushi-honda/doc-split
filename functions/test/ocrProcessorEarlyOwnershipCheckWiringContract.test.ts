@@ -95,6 +95,14 @@ describe('PDFページOCRループ早期所有権チェック配線契約 (Issue
     expect(ocrPass1Idx, 'ocrPass1呼出しが見つからない').to.be.greaterThan(extractIdx);
   });
 
+  it('ocrPageコールバックは、ページ進捗ログ(Processing page N/total)を出す(長尺書類の進行を追う手がかり)', () => {
+    // ループ切り出し(ADR-0033)で消えたログの回帰防止。ocrPass1より前に出す(処理中に固まった場合も開始が残る)
+    const logIdx = ocrPageCallbackBody.indexOf('console.log(`Processing page ${pageNumber}/${totalPages}`)');
+    const ocrPass1Idx = ocrPageCallbackBody.indexOf("await ocrPass1(pageBuffer, 'application/pdf'");
+    expect(logIdx, 'ページ進捗ログが無い').to.be.greaterThan(-1);
+    expect(ocrPass1Idx).to.be.greaterThan(logIdx);
+  });
+
   it('assertStillOwned は checkOcrRunStillOwned で確認し、ownership.ok が false の場合 OcrRunSupersededError を throw する', () => {
     const checkCallIdx = assertOwnedCallbackBody.indexOf('await checkOcrRunStillOwned(');
     expect(checkCallIdx, 'checkOcrRunStillOwned呼出しが見つからない').to.be.greaterThan(-1);

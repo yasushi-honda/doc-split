@@ -305,6 +305,9 @@ export async function processDocument(
         {
           ocrPage: async (pageIndex, deadlineMs) => {
             const pageNumber = pageIndex + 1;
+            // ループ切り出し(ADR-0033)で消えていたページ進捗ログ。長尺書類が複数tickにまたがる際に
+            // 進行・再開位置を追う手がかりになる(ocrPass1より前に出し、処理中に固まっても開始が残る)。
+            console.log(`Processing page ${pageNumber}/${totalPages}`);
             const pageBuffer = await extractPdfPage(pdfDoc, pageIndex);
             return await ocrPass1(pageBuffer, 'application/pdf', pageNumber, deadlineMs);
           },
