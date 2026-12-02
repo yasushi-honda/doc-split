@@ -25,6 +25,10 @@ function UserGuide() {
           <p className="text-sm text-muted-foreground mt-2">
             書類をアップロード後、通常1〜2分以内にOCR処理が完了します。
           </p>
+          <p className="text-sm text-muted-foreground mt-2">
+            ページ数の多い書類（目安: 40ページ以上）は、数回に分けて処理するため、完了まで十数分以上かかることがあります。
+            その間は「処理中」または「処理待ち」のまま進みますが、異常ではありません。
+          </p>
         </div>
       </section>
 
@@ -647,7 +651,7 @@ function AdminGuide() {
             <tr><td>processOCR</td><td>1分</td><td>処理待ち書類のOCR実行</td></tr>
           </tbody>
         </table>
-        <p className="note">※書類アップロード後1〜2分でOCR処理が完了します。</p>
+        <p className="note">※書類アップロード後1〜2分でOCR処理が完了します。ページ数の多い書類（目安: 40ページ以上）は、数回に分けて処理するため十数分以上かかることがあります（「処理中」「処理待ち」を行き来しますが異常ではありません）。</p>
       </section>
 
       <section id="admin-section-5" className="guide-section">

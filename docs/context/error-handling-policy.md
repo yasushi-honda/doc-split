@@ -298,6 +298,21 @@ FIREBASE_PROJECT_ID=<project-id> node scripts/fix-stuck-documents.js
 
 **修正内容**: `handleProcessingError` でステータス更新をログ記録より先に実行し、各ステップを独立した try-catch で囲む設計に変更。
 
+### 5.3 長尺PDFの自主中断（yield、ADR-0033）
+
+8〜500ページのPDFは、1ページ処理するたびに結果を Cloud Storage（`ocr-checkpoints/{docId}/{ocrRunId}/p{N}.json`）へ保存し、tickの時間予算（900秒のうち終了の300秒前）を使い切ると自分で処理を中断して `pending` へ戻す（yield）。次のtickで保存済みページの次から再開する。
+
+| 項目 | yield | 一時的エラー（既存） |
+|------|-------|--------------------|
+| status | `processing` → `pending` | `processing` → `pending`（上限超過で `error`） |
+| `retryCount` | **変更しない** | +1（最大5回） |
+| `retryAfter` | 変更しない | バックオフで設定 |
+| 条件 | このrunで1ページ以上前進し、保存が成功している | 上記以外の失敗（保存失敗・期限切れで0ページなど） |
+
+- yield は障害ではない。ログは `ocrYield`（中断）・`ocrResume`（再開）で確認する。`processing` と `pending` を行き来するため、処理完了まで十数分以上かかることがある。
+- 保存・一覧取得の失敗は握りつぶさず、既存の分類（一時的/致命的）に従う。yield の状態更新に失敗したときは `ocrYieldFailed` を記録し、書類は `processing` のまま残り、20分後の `rescueStuckProcessingDocs` が救済する（`retryCount`+1。救済は transaction 内で状態を再確認し、完了・再claim済みの書類は更新しない）。
+- checkpoint は有効期間3時間・完了後に削除。取り残しはバケットの lifecycle（1日）で消える。
+
 ## 6. 再処理フロー
 
 ### 6.1 UI操作
