@@ -15,6 +15,7 @@ import {
   OcrRunYieldError,
   OcrDeadlineExceededError,
   deleteAllCheckpointsForDocument,
+  cleanupCheckpointsBestEffort,
   type CheckpointPageRecord,
   type CheckpointExpectation,
 } from '../src/ocr/ocrCheckpoint';
@@ -296,7 +297,7 @@ describe('ocrCheckpoint', () => {
         'ocr-checkpoints/doc1/run-a/p1.json',
         'ocr-checkpoints/doc1/run-b/p2.json',
       ]);
-      expect(res).to.deep.equal({ deleted: 2, failed: 0 });
+      expect(res).to.deep.equal({ deleted: 2, failed: 0, failedNames: [], firstError: undefined });
     });
 
     it('1件の削除に失敗しても残りを削除し、失敗件数を返す', async () => {
@@ -306,7 +307,11 @@ describe('ocrCheckpoint', () => {
         new Set([failing])
       );
       const res = await deleteAllCheckpointsForDocument(d, 'doc1');
-      expect(res).to.deep.equal({ deleted: 2, failed: 1 });
+      expect(res.deleted).to.equal(2);
+      expect(res.failed).to.equal(1);
+      // 失敗した名前と最初のエラーを返す(OCR本文を含むオブジェクトが残る原因を追えるようにする)
+      expect(res.failedNames).to.deep.equal([failing]);
+      expect(res.firstError).to.include('delete failed');
     });
 
     it('削除は並列数を制限して並行に行う(逐次でも無制限でもない)', async () => {
@@ -325,14 +330,52 @@ describe('ocrCheckpoint', () => {
         },
       };
       const res = await deleteAllCheckpointsForDocument(d, 'doc1');
-      expect(res).to.deep.equal({ deleted: 40, failed: 0 });
+      expect(res.deleted).to.equal(40);
+      expect(res.failed).to.equal(0);
       expect(maxInFlight).to.be.greaterThan(1);
       expect(maxInFlight).to.be.at.most(8);
     });
 
     it('対象が無ければ何も削除しない', async () => {
       const d = fakeDeleter([]);
-      expect(await deleteAllCheckpointsForDocument(d, 'doc1')).to.deep.equal({ deleted: 0, failed: 0 });
+      const res = await deleteAllCheckpointsForDocument(d, 'doc1');
+      expect(res.deleted).to.equal(0);
+      expect(res.failed).to.equal(0);
+    });
+  });
+
+  describe('cleanupCheckpointsBestEffort (書類削除時の警告生成)', () => {
+    it('全て削除できれば警告なし', async () => {
+      const d = {
+        listObjectNames: async () => ['ocr-checkpoints/doc1/run-a/p1.json'],
+        deleteObject: async () => undefined,
+      };
+      expect(await cleanupCheckpointsBestEffort(d, 'doc1')).to.deep.equal([]);
+    });
+
+    it('一部の削除に失敗したら、件数・最初のエラー・名前を含む警告を1件返す(例外は投げない)', async () => {
+      const d = {
+        listObjectNames: async () => ['ocr-checkpoints/doc1/run-a/p1.json', 'ocr-checkpoints/doc1/run-a/p2.json'],
+        deleteObject: async (n: string) => {
+          if (n.endsWith('p2.json')) throw new Error('permission denied');
+        },
+      };
+      const warnings = await cleanupCheckpointsBestEffort(d, 'doc1');
+      expect(warnings).to.have.length(1);
+      expect(warnings[0]).to.include('1 object');
+      expect(warnings[0]).to.include('permission denied');
+    });
+
+    it('listが失敗しても例外を投げず、原因を含む警告を返す(書類削除を失敗させない)', async () => {
+      const d = {
+        listObjectNames: async (): Promise<string[]> => {
+          throw new Error('storage unavailable');
+        },
+        deleteObject: async () => undefined,
+      };
+      const warnings = await cleanupCheckpointsBestEffort(d, 'doc1');
+      expect(warnings).to.have.length(1);
+      expect(warnings[0]).to.include('storage unavailable');
     });
   });
 });

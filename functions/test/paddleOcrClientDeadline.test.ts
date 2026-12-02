@@ -251,4 +251,28 @@ describe('paddleOcrClient: deadlineMs (ADR-0033)', () => {
     expect(thrown).to.not.be.instanceOf(OcrDeadlineExceededError);
     expect((thrown as Error & { code?: string }).code).to.equal('ETIMEDOUT');
   });
+
+  it('非2xxのレスポンス本文の読み取り中に期限由来のタイムアウトが起きたら、OcrDeadlineExceededErrorにする', async () => {
+    let thrown: unknown;
+    try {
+      await ocrWithPaddle(
+        Buffer.from('x'),
+        'application/pdf',
+        1,
+        deps({
+          retryConfig: { maxRetries: 0, initialDelayMs: 1, maxDelayMs: 5, backoffMultiplier: 1 },
+          deadlineMs: Date.now() + 5_000,
+          fetchImpl: (async () =>
+            ({
+              ok: false,
+              status: 500,
+              json: () => Promise.reject(new DOMException('timeout', 'TimeoutError')),
+            }) as unknown as Response) as typeof fetch,
+        })
+      );
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).to.be.instanceOf(OcrDeadlineExceededError);
+  });
 });

@@ -192,6 +192,15 @@ export const processOCR = onSchedule(
                 pagesSaved: error.pagesSaved,
                 totalPages: error.totalPages,
               });
+            } else if (outcome === 'failed') {
+              // yieldの状態更新に失敗した。書類はprocessingのまま残り、20分後にrescueStuckProcessingDocsが
+              // retryCountを+1して救済する。通常のnot-ownerと区別できるよう重大度とeventを分ける。
+              console.error(`ocrYieldFailed: could not return ${docId} to pending; rescue will recover it`, {
+                event: 'ocrYieldFailed',
+                documentId: docId,
+                pagesSaved: error.pagesSaved,
+                totalPages: error.totalPages,
+              });
             } else {
               console.log(`ocrYield not applied for ${docId} (outcome: ${outcome})`, {
                 event: 'ocrYieldNotApplied',

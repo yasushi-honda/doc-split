@@ -25,7 +25,7 @@ Accepted (2026-12-02)。ADR-0023(processOCRのtimeout)・ADR-0025(PaddleOCR移�
    - 書類をclaimする前に、残り360秒以上あることを確認する(足りなければclaimせずtickを終える)。
    - 新規ページの着手は、終了の300秒前までに限る。PaddleOCRの呼び出し(認証・各試行・バックオフ)は、終了の60秒前(ハード期限)で打ち切る。期限で短縮されたタイムアウトが原因の失敗は、通常のタイムアウトではなく`OcrDeadlineExceededError`として扱い、保存済みの進捗があればyieldに変換する(最終試行でも`retryCount`を消費しない)。
    - claim後は、**このrunで最低1ページは処理する**(先頭の書類が毎回0ページでyieldして飢える状態を防ぐ)。
-   - yieldの条件は、直前までの保存がすべて成功しており、このrunで1ページ以上前進していること。条件を満たせば`status:'pending'`へ戻す(`retryCount`・`retryAfter`は変えない)。
+   - yieldの条件は、直前までの保存がすべて成功していること。**新規ページの着手期限による**yieldは、このrunで1ページ以上前進していること(先頭の書類の飢餓防止)。**ハード期限切れによる**yieldは、保存済みの進捗(再開分を含む)が1ページ以上あること(再開直後の最初のページが期限切れになっても、リトライを消費しない)。条件を満たせば`status:'pending'`へ戻す(`retryCount`・`retryAfter`は変えない)。yieldの状態更新に失敗(`failed`)した場合は、`ocrYieldFailed`をエラーログに残し、書類はprocessingのまま20分後にrescueが救済する。
    - 全ページが保存済みで、確定処理(マスター読み込み→結果保存→Firestore確定)の残り時間が90秒に満たないときも、確定せずyieldして次のtickで確定する。
 4. **保存失敗・Storage障害は握りつぶさない**: 保存に失敗したら、yieldせずに元のエラーをそのまま投げる(既存の一時的/致命的の分類に任せる)。checkpointのlist・readが一時障害で失敗したときも、「checkpointなし」として1ページ目から処理するのではなく、エラーにする。読めたが破損していたオブジェクトだけを捨てる。
 5. **modelVersionの照合**: 再開後の最初の新しいOCR結果の`modelVersion`がcheckpointと違えば、checkpointを破棄して1ページ目からやり直す(`ocrExtraction.version`を偽らない、ADR-0029)。**棄却したcheckpointはその場で削除する**(採用した複製だけでなく、同じ版の全オブジェクトを削除する): メモリ上だけで棄却すると、次のtickで同じ(長い)旧版の範囲が再び選ばれて棄却され、新版の進捗が積み上がらない。選ばれなかった古い複製が残っても同じことが起きる(codex reviewで指摘、再現確認済み)。削除に失敗しても処理は続行し、ログに残す。全ページ保存済みで確定だけを行う場合は、新しいOCR応答による照合ができない(下記の制約)。
@@ -50,6 +50,11 @@ stateDiagram-v2
 - ページ数に関係なく、長尺PDFが複数のtickをまたいで`processed`まで進む(1つのtickで進むのは、実測で約20〜30ページ)。
 - `processocr_request_timeout`アラートは、例外時(1ページの処理が予備時間を超えた場合など)だけ発火する。保存済みのページは失われない。
 - ログ本文に`ocrYield`(中断)・`ocrResume`(再開)・`ocrBudgetSkip`(claimせず終了)を含む。`textPayload:"ocrYield"`のようにテキストで検索して、複数tickの進行を追える。`console.log`にオブジェクトを渡した出力はテキストで、Cloud Loggingの`jsonPayload`のフィールドにはならない(`event`フィールドでは検索できない)。
+
+## 計画からの追加(レビューで合意した範囲)
+- `OCR_CHECKPOINT_MIN_PAGES=8`: 8ページ未満は1つのtickで終わるため、checkpointを保存しない(Storage書き込みを省く)。
+- `OCR_MIN_ATTEMPT_MS=20秒`: PaddleOCRの1ページは実測11〜35秒のため、残りが20秒未満なら試行せずyieldへ倒す。
+- 書類削除時のcheckpoint削除(`deleteDocument`)。OCR本文を含むため。
 
 ## 既知の制約・残るリスク
 - **modelVersionが同じでも結果が同じとは限らない**: PaddleOCRの`modelVersion`は向き補正の設定・描画DPIを識別しない。`modelVersion`が同じで、向き補正等の設定だけが変わったデプロイをまたいだ再開では、互換性の無い結果が混ざりうる。有効期間を3時間に限ることで影響を限定している。全ページ保存済みの確定だけの再開では、新しいOCR応答による照合ができない。

@@ -32,6 +32,7 @@ class FakeStore implements CheckpointStore {
   objects = new Map<string, unknown>();
   createCalls: string[] = [];
   listError: Error | null = null;
+  readError: Error | null = null;
   createError: Error | null = null;
   corruptNames = new Set<string>();
 
@@ -40,6 +41,7 @@ class FakeStore implements CheckpointStore {
     return [...this.objects.keys()].filter((n) => n.startsWith(prefix));
   }
   async readObject(name: string): Promise<unknown | null> {
+    if (this.readError) throw this.readError;
     if (this.corruptNames.has(name)) return null;
     return this.objects.has(name) ? this.objects.get(name)! : null;
   }
@@ -448,5 +450,120 @@ describe('ocrPageLoop (runPdfPageLoop)', () => {
       ([, v]) => (v as CheckpointPageRecord).modelVersion === 'v1'
     );
     expect(remainingOld).to.have.length(0);
+  });
+
+  it('保存済みの進捗がある再開直後(このrunで0ページ)に最初のページが期限切れになったら、yieldに変換する(リトライを消費しない)', async () => {
+    const store = new FakeStore();
+    seed(store, [1, 2, 3]);
+    const h = harness({
+      store,
+      ocrPage: async () => {
+        throw new OcrDeadlineExceededError('deadline');
+      },
+    });
+    let thrown: unknown;
+    try {
+      await runPdfPageLoop(h.deps, h.params);
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).to.be.instanceOf(OcrRunYieldError);
+    expect((thrown as OcrRunYieldError).pagesSaved).to.equal(3);
+  });
+
+  it('checkpointのreadが一時障害で失敗したら、握りつぶさずそのまま投げる(1ページ目からやり直さない)', async () => {
+    const store = new FakeStore();
+    seed(store, [1, 2, 3]);
+    store.readError = Object.assign(new Error('storage unavailable'), { code: 503 });
+    const h = harness({ store });
+    let thrown: unknown;
+    try {
+      await runPdfPageLoop(h.deps, h.params);
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).to.equal(store.readError);
+    expect(h.ocrCalls).to.have.length(0);
+  });
+
+  it('最後のページのOCR直後に確定の時間が足りなければ、確定せずyieldする(境界: 残り89秒はyield、90秒ちょうどは確定へ進む)', async () => {
+    // 1ページ(index 11)の完了時点で、ハード期限までの残りが89秒/90秒になるようにクロックを合わせる
+    for (const [remainingMs, expectYield] of [[89_000, true], [90_000, false]] as const) {
+      const store = new FakeStore();
+      seed(store, Array.from({ length: TOTAL - 1 }, (_, i) => i + 1)); // 1..11が保存済み、残り1ページ
+      const h = harness({ store, perPageMs: 10_000 });
+      // OCR前の時刻を、(ハード期限 - 残り - 1ページ分10秒) に設定する
+      h.clock.now = h.params.budget!.hardCutoffMs - remainingMs - 10_000;
+      let thrown: unknown;
+      let res: Awaited<ReturnType<typeof runPdfPageLoop>> | undefined;
+      try {
+        res = await runPdfPageLoop(h.deps, h.params);
+      } catch (e) {
+        thrown = e;
+      }
+      if (expectYield) {
+        expect(thrown, `残り${remainingMs}msではyieldする`).to.be.instanceOf(OcrRunYieldError);
+        expect((thrown as OcrRunYieldError).pagesSaved).to.equal(TOTAL);
+      } else {
+        expect(thrown, `残り${remainingMs}msではyieldしない`).to.equal(undefined);
+        expect(res!.pageResults).to.have.length(TOTAL);
+      }
+    }
+  });
+
+  it('checkpoint対象の境界: 8ページちょうどと500ページちょうどは保存し、501ページは保存しない', async () => {
+    for (const [total, expectSaved] of [[OCR_CHECKPOINT_MIN_PAGES, true], [500, true], [501, false]] as const) {
+      const store = new FakeStore();
+      const h = harness({ store, totalPages: total, perPageMs: 1, budgetScheduleTime: null });
+      // seedは使わず新規処理。expectationのtotalPagesはharnessのtotalPagesに追従する
+      await runPdfPageLoop(h.deps, h.params);
+      expect(store.createCalls.length > 0, `${total}ページ`).to.equal(expectSaved);
+    }
+  });
+
+  it('storeが無い(入力generationが取れない)場合は、保存もlistもせず従来どおり完走する', async () => {
+    const h = harness({ store: undefined, perPageMs: 1, budgetScheduleTime: null });
+    const res = await runPdfPageLoop(h.deps, h.params);
+    expect(res.pageResults).to.have.length(TOTAL);
+    expect(res.checkpointObjectNames).to.deep.equal([]);
+    expect(res.resumedFromPage).to.equal(0);
+  });
+
+  it('再開時の合計トークン数とモデル版は、保存済みページ分と新規分を合算して返す', async () => {
+    const store = new FakeStore();
+    // 保存済みの1〜3ページはそれぞれ input 10 / output 5
+    for (const n of [1, 2, 3]) {
+      store.objects.set(
+        checkpointObjectName('doc1', 'run-prev', n),
+        makeRecord(n, {
+          page: { text: `page ${n}`, truncated: false, pageNumber: n, inputTokens: 10, outputTokens: 5 },
+        })
+      );
+    }
+    const h = harness({
+      store,
+      perPageMs: 1_000,
+      ocrPage: async (index) => ({
+        text: `page ${index + 1}`,
+        inputTokens: 1,
+        outputTokens: 2,
+        thinkingTokens: 3,
+        modelVersion: 'v1',
+      }),
+    });
+    const res = await runPdfPageLoop(h.deps, h.params);
+    // 保存済み3ページ(10/5) + 新規9ページ(1/2/3)
+    expect(res.totalInputTokens).to.equal(3 * 10 + 9 * 1);
+    expect(res.totalOutputTokens).to.equal(3 * 5 + 9 * 2);
+    expect(res.totalThinkingTokens).to.equal(9 * 3);
+    expect(res.pass1ModelVersion).to.equal('v1');
+  });
+
+  it('全ページ保存済みでOCRを呼ばずに確定へ進む場合も、モデル版を結果に引き継ぐ', async () => {
+    const store = new FakeStore();
+    seed(store, Array.from({ length: TOTAL }, (_, i) => i + 1));
+    const h = harness({ store });
+    const res = await runPdfPageLoop(h.deps, h.params);
+    expect(res.pass1ModelVersion).to.equal('v1');
   });
 });

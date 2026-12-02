@@ -15,7 +15,7 @@ import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import * as admin from 'firebase-admin';
 import { canSafelyDeleteStorageFile } from '../storage/storageDeletionGuard';
 import { canSafelyDeleteSourceLog } from './sourceLogDeletionGuard';
-import { deleteAllCheckpointsForDocument } from '../ocr/ocrCheckpoint';
+import { cleanupCheckpointsBestEffort } from '../ocr/ocrCheckpoint';
 
 const db = admin.firestore();
 const storage = admin.storage();
@@ -221,39 +221,28 @@ export const deleteDocument = onCall(
     // 書き込み)まで狭められる。また、削除に時間がかかっても書類の削除自体は完了済みになる。
     // fileUrlを持たない書類にはcheckpointが作られないためスキップする。失敗しても警告として返す。
     if (fileUrl && typeof fileUrl === 'string') {
-      try {
-        const bucketMatch = fileUrl.match(/^gs:\/\/([^/]+)\//);
-        const bucket = storage.bucket(bucketMatch ? bucketMatch[1] : undefined);
-        const result = await deleteAllCheckpointsForDocument(
-          {
-            listObjectNames: async (prefix) => {
-              const [files] = await bucket.getFiles({ prefix });
-              return files.map((f) => f.name);
-            },
-            deleteObject: async (name) => {
-              await bucket.file(name).delete({ ignoreNotFound: true });
-            },
+      const bucketMatch = fileUrl.match(/^gs:\/\/([^/]+)\//);
+      const bucket = storage.bucket(bucketMatch ? bucketMatch[1] : undefined);
+      const checkpointWarnings = await cleanupCheckpointsBestEffort(
+        {
+          listObjectNames: async (prefix) => {
+            const [files] = await bucket.getFiles({ prefix });
+            return files.map((f) => f.name);
           },
-          documentId
-        );
-        if (result.failed > 0) {
-          console.error('Failed to delete some OCR checkpoints', {
-            operation: 'deleteDocument',
-            stage: 'checkpointDelete',
-            documentId,
-            ...result,
-          });
-          errors.push(`OCR checkpoint deletion failed for ${result.failed} object(s)`);
-        }
-      } catch (error) {
-        const errMsg = error instanceof Error ? error.message : String(error);
+          deleteObject: async (name) => {
+            await bucket.file(name).delete({ ignoreNotFound: true });
+          },
+        },
+        documentId
+      );
+      for (const warning of checkpointWarnings) {
         console.error('Failed to delete OCR checkpoints', {
           operation: 'deleteDocument',
           stage: 'checkpointDelete',
           documentId,
-          error: errMsg,
+          warning,
         });
-        errors.push(`OCR checkpoint deletion failed: ${errMsg}`);
+        errors.push(warning);
       }
     }
 

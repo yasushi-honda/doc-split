@@ -108,6 +108,33 @@ describe('applyOcrYieldTransaction 統合テスト (ADR-0033)', () => {
     expect(await applyOcrYieldTransaction('missing', expectation)).to.equal('not-owner');
     expect((await db.doc('documents/missing').get()).exists).to.equal(false);
   });
+
+  it("transactionが(リトライ不能な)エラーで失敗したら 'failed' を返し、書類は processing のまま変わらない", async () => {
+    await db.doc('documents/d6').set(baseDoc());
+    const original = db.runTransaction.bind(db);
+    // リトライ対象外のgRPCコード(7=PERMISSION_DENIED)で失敗させる(リトライの待ちを発生させない)
+    (db as unknown as { runTransaction: unknown }).runTransaction = async () => {
+      throw Object.assign(new Error('simulated permission denied'), { code: 7 });
+    };
+    let outcome: string;
+    try {
+      outcome = await applyOcrYieldTransaction('d6', expectation);
+    } finally {
+      (db as unknown as { runTransaction: unknown }).runTransaction = original;
+    }
+    expect(outcome).to.equal('failed');
+    const after = await read('d6');
+    expect(after.status).to.equal('processing');
+    expect(after.retryCount).to.equal(2);
+  });
+
+  it('yield後も processedAt など並び順に使うフィールドは変わらない(待ち行列の位置を保つ)', async () => {
+    const processedAt = admin.firestore.Timestamp.fromMillis(Date.now() - 3_600_000);
+    await db.doc('documents/d7').set(baseDoc({ processedAt }));
+    expect(await applyOcrYieldTransaction('d7', expectation)).to.equal('applied');
+    const after = await read('d7');
+    expect((after.processedAt as admin.firestore.Timestamp).toMillis()).to.equal(processedAt.toMillis());
+  });
 });
 
 describe('applyRescueTransaction 統合テスト (ADR-0033: transaction内の再確認)', () => {
@@ -117,6 +144,16 @@ describe('applyRescueTransaction 統合テスト (ADR-0033: transaction内の再
 
   const staleMs = Date.now() - STUCK_PROCESSING_THRESHOLD_MS - 60_000;
   const thresholdMs = (): number => Date.now() - STUCK_PROCESSING_THRESHOLD_MS;
+
+  it('滞留したprocessingは、retryAfterを設定してpendingへ戻す(reset)', async () => {
+    const r0 = baseDoc({ updatedAt: admin.firestore.Timestamp.fromMillis(staleMs), retryCount: 0 });
+    delete r0.retryAfter; // 救済前はretryAfterが無い状態から始める
+    await db.doc('documents/r0').set(r0);
+    const before = Date.now();
+    expect(await applyRescueTransaction(db.doc('documents/r0'), thresholdMs())).to.equal('reset');
+    const after = await read('r0');
+    expect((after.retryAfter as admin.firestore.Timestamp).toMillis()).to.be.greaterThan(before);
+  });
 
   it('滞留したprocessingは、retryCountを+1してpendingへ戻す(reset)', async () => {
     await db.doc('documents/r1').set(

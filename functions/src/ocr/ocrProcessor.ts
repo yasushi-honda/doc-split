@@ -73,7 +73,9 @@ import {
   shouldSkipSuccessCleanup,
   type OcrResultStorageAdapter,
 } from './ocrResultCleanup';
-import { runPdfPageLoop, type CheckpointStore } from './ocrPageLoop';
+import { runPdfPageLoop } from './ocrPageLoop';
+import { createDefaultCheckpointStore } from './ocrCheckpointStore';
+import { OCR_CHECKPOINT_MIN_PAGES, OCR_CHECKPOINT_MAX_PAGES } from './constants';
 import type { OcrTickBudget } from './ocrCheckpoint';
 
 // #267: buildPageResult / 型は ./buildPageResult モジュールに移設。
@@ -291,6 +293,12 @@ export async function processDocument(
       totalPages = pdfDoc.getPageCount();
 
       console.log(`PDF has ${totalPages} pages`);
+
+      // generationが取れないと、長尺PDFでもcheckpoint・yieldが無効になり従来動作(900秒で打ち切り)に落ちる。
+      // 黙って無効化せず警告に残す。
+      if (!inputGeneration && totalPages >= OCR_CHECKPOINT_MIN_PAGES && totalPages <= OCR_CHECKPOINT_MAX_PAGES) {
+        console.warn(`[ocrCheckpoint] checkpoint disabled: no storage generation for ${docId} (${totalPages} pages)`);
+      }
 
       // ADR-0033: ページループは ocrPageLoop.ts に切り出した(OCR・時計・Storage・所有権確認を注入)。
       const loop = await runPdfPageLoop(
@@ -1317,54 +1325,6 @@ function createDefaultOcrResultStorageAdapter(): OcrResultStorageAdapter {
         () => bucket.file(objectName).delete({ ignoreNotFound: true }),
         RETRY_CONFIGS.storage
       );
-    },
-  };
-}
-
-/**
- * checkpoint(ADR-0033)用のStorageアダプタ。readObjectは「存在しない・JSONとして不正」をnullで返し、
- * 一時障害は既存のstorageリトライ設定で再試行したうえで投げる(握りつぶして1ページ目からやり直さない)。
- * createObjectは `ifGenerationMatch: 0` での作成のみ。既に存在する(412)場合は、応答喪失後の
- * 再試行など同じrunによる同一内容の再作成とみなして成功扱いにする。
- */
-function createDefaultCheckpointStore(bucket: ReturnType<typeof storage.bucket>): CheckpointStore {
-  return {
-    async listObjectNames(prefix: string): Promise<string[]> {
-      const [files] = await withRetry(() => bucket.getFiles({ prefix }), RETRY_CONFIGS.storage);
-      return files.map((f) => f.name);
-    },
-    async readObject(name: string): Promise<unknown | null> {
-      let contents: Buffer;
-      try {
-        [contents] = await withRetry(() => bucket.file(name).download(), RETRY_CONFIGS.storage);
-      } catch (err) {
-        if ((err as { code?: number }).code === 404) return null;
-        throw err;
-      }
-      try {
-        return JSON.parse(contents.toString('utf-8')) as unknown;
-      } catch {
-        return null;
-      }
-    },
-    async deleteObject(name: string): Promise<void> {
-      await withRetry(() => bucket.file(name).delete({ ignoreNotFound: true }), RETRY_CONFIGS.storage);
-    },
-    async createObject(name: string, body: string): Promise<void> {
-      try {
-        await withRetry(
-          () =>
-            bucket.file(name).save(body, {
-              contentType: 'application/json',
-              resumable: false,
-              preconditionOpts: { ifGenerationMatch: 0 },
-            }),
-          RETRY_CONFIGS.storage
-        );
-      } catch (err) {
-        if ((err as { code?: number }).code === 412) return;
-        throw err;
-      }
     },
   };
 }

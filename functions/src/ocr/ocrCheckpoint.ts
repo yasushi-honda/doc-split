@@ -99,13 +99,24 @@ export interface CheckpointDeleter {
  * 消えた後に残さない。1件の削除失敗で残りを止めず、成功/失敗の件数を返す。
  * 失敗した分は、呼出元が警告として記録する(書類削除自体は失敗させない)。
  */
+export interface CheckpointDeleteResult {
+  deleted: number;
+  failed: number;
+  /** 削除に失敗したオブジェクト名(先頭5件まで)。OCR本文を含むオブジェクトが残った原因を追えるようにする。 */
+  failedNames: string[];
+  /** 最初に失敗したときのエラーメッセージ */
+  firstError: string | undefined;
+}
+
 export async function deleteAllCheckpointsForDocument(
   deleter: CheckpointDeleter,
   docId: string
-): Promise<{ deleted: number; failed: number }> {
+): Promise<CheckpointDeleteResult> {
   const names = await deleter.listObjectNames(checkpointPrefix(docId));
   let deleted = 0;
   let failed = 0;
+  const failedNames: string[] = [];
+  let firstError: string | undefined;
   // 並列数を制限して削除する(最大500件を逐次に削除するとcallableのtimeoutに近づくため)
   let next = 0;
   const workers = Array.from({ length: Math.min(OCR_CHECKPOINT_READ_CONCURRENCY, names.length) }, async () => {
@@ -115,13 +126,36 @@ export async function deleteAllCheckpointsForDocument(
       try {
         await deleter.deleteObject(names[i]!);
         deleted++;
-      } catch {
+      } catch (err) {
         failed++;
+        if (failedNames.length < 5) failedNames.push(names[i]!);
+        if (firstError === undefined) firstError = err instanceof Error ? err.message : String(err);
       }
     }
   });
   await Promise.all(workers);
-  return { deleted, failed };
+  return { deleted, failed, failedNames, firstError };
+}
+
+/**
+ * 書類削除時のcheckpoint後始末(best-effort)。例外は投げず、失敗は警告メッセージの配列で返す
+ * (書類削除自体は失敗させない)。呼出元(deleteDocument)が警告としてクライアントに返し、ログにも残す。
+ */
+export async function cleanupCheckpointsBestEffort(
+  deleter: CheckpointDeleter,
+  docId: string
+): Promise<string[]> {
+  try {
+    const result = await deleteAllCheckpointsForDocument(deleter, docId);
+    if (result.failed > 0) {
+      return [
+        `OCR checkpoint deletion failed for ${result.failed} object(s): ${result.firstError ?? 'unknown error'} (e.g. ${result.failedNames.join(', ')})`,
+      ];
+    }
+    return [];
+  } catch (err) {
+    return [`OCR checkpoint deletion failed: ${err instanceof Error ? err.message : String(err)}`];
+  }
 }
 
 export interface CheckpointEntry {
