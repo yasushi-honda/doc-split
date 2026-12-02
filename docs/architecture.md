@@ -97,12 +97,25 @@ sequenceDiagram
 
     loop 各書類
         ProcessOCR->>Storage: PDF取得
-        ProcessOCR->>PaddleOCR: OCR実行
-        PaddleOCR-->>ProcessOCR: OCR全文
-        ProcessOCR->>Firestore: マスターデータ照合
-        ProcessOCR->>Firestore: 書類更新(status: processed)
+        opt 8〜500ページのPDF（ADR-0033）
+            ProcessOCR->>Storage: ocr-checkpoints/ から保存済みページを読み込み
+        end
+        loop 未処理のページ（終了の300秒前まで）
+            ProcessOCR->>PaddleOCR: ページ単位でOCR実行
+            PaddleOCR-->>ProcessOCR: ページのOCR結果
+            ProcessOCR->>Storage: ページ結果を ocr-checkpoints/ へ保存
+        end
+        alt 全ページ完了
+            ProcessOCR->>Firestore: マスターデータ照合
+            ProcessOCR->>Firestore: 書類更新(status: processed)
+            ProcessOCR->>Storage: ocr-checkpoints/ を削除
+        else 時間予算切れ（yield）
+            ProcessOCR->>Firestore: status: pending（retryCount不変）→次のtickで続きから
+        end
     end
 ```
+
+> 8ページ未満のPDFと画像は途中保存せず、従来どおり1回で完了する。詳細: [ADR-0033](adr/0033-long-pdf-multi-tick-ocr.md)
 
 ### Google Driveエクスポートフロー（ADR-0022、Phase1 MVP）
 
