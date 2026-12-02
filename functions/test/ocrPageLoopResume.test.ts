@@ -452,13 +452,14 @@ describe('ocrPageLoop (runPdfPageLoop)', () => {
     expect(remainingOld).to.have.length(0);
   });
 
-  it('保存済みの進捗がある再開直後(このrunで0ページ)に最初のページが期限切れになったら、yieldに変換する(リトライを消費しない)', async () => {
+  it('再開直後(このrunで0ページ)に最初のページが期限切れになったら、yieldせずエラーとして投げる(進捗のないyieldを無限に繰り返さない)', async () => {
     const store = new FakeStore();
     seed(store, [1, 2, 3]);
+    const deadlineError = new OcrDeadlineExceededError('deadline');
     const h = harness({
       store,
       ocrPage: async () => {
-        throw new OcrDeadlineExceededError('deadline');
+        throw deadlineError;
       },
     });
     let thrown: unknown;
@@ -467,8 +468,11 @@ describe('ocrPageLoop (runPdfPageLoop)', () => {
     } catch (e) {
       thrown = e;
     }
-    expect(thrown).to.be.instanceOf(OcrRunYieldError);
-    expect((thrown as OcrRunYieldError).pagesSaved).to.equal(3);
+    // yieldに変換するとretryCountを消費せず永久に繰り返しうる(進捗なしのlivelock)。
+    // 一時的エラー(ETIMEDOUT)のまま投げ、handleProcessingErrorでretryCountを消費して上限で止める。
+    expect(thrown).to.equal(deadlineError);
+    expect(thrown).to.not.be.instanceOf(OcrRunYieldError);
+    expect((deadlineError as Error & { code: string }).code).to.equal('ETIMEDOUT');
   });
 
   it('checkpointのreadが一時障害で失敗したら、握りつぶさずそのまま投げる(1ページ目からやり直さない)', async () => {

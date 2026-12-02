@@ -212,10 +212,11 @@ export async function runPdfPageLoop(deps: PageLoopDeps, params: PageLoopParams)
     try {
       result = await deps.ocrPage(index, checkpointEnabled ? budget?.hardCutoffMs : undefined);
     } catch (err) {
-      // 保存済みの進捗(再開分を含む)が1ページ以上あれば、期限切れは「進捗を失わない中断」にできる。
-      // このrunで前進していなくても、再開直後に期限切れになった場合にretryCountを消費しない。
-      // (新規ページの着手期限の判定は newPages >= 1 のまま: claim直後に0ページでyieldする飢餓を防ぐ)
-      if (err instanceof OcrDeadlineExceededError && checkpointEnabled && pageResults.length >= 1) {
+      // ハード期限切れをyieldに変換するのは、このrunで1ページ以上前進したときだけ。
+      // 再開直後(newPages === 0)の期限切れをyieldにすると、retryCountを消費しないまま毎tick
+      // 進捗なしでyieldし続ける(無音のlivelock)おそれがある。その場合は一時的エラー(ETIMEDOUT)として
+      // そのまま投げ、handleProcessingErrorでretryCountを消費して上限で止める(失敗が見える方を選ぶ)。
+      if (err instanceof OcrDeadlineExceededError && checkpointEnabled && newPages >= 1) {
         throw new OcrRunYieldError(
           `OCR call hit the hard deadline for ${docId} at page ${pageNumber}/${totalPages}; yielding`,
           docId,
