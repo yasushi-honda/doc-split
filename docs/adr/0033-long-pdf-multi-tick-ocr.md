@@ -61,6 +61,8 @@ stateDiagram-v2
 - **手動再処理とcheckpoint**: FEの手動再処理は`pageResults`をクリアするが、3時間以内に残ったcheckpointは再利用されうる(通常、手動再処理は処理完了後のやり直しで、その時点ではcheckpointは削除済み)。手動再処理でcheckpointを無効化するには、バックエンドが見分ける印(新フィールド)とFEの`getReprocessClearFields`の変更が要るため、本ADRでは行わない。
 - **1ページが予備時間を超えると504になりうる**: ハード期限で各試行を打ち切るが、Cloud Run側の遅延などで504になる可能性はゼロにならない。
 - **取り残されたcheckpoint**: 失敗が続いて残ったオブジェクトは、3時間を過ぎると採用されないが、削除はされない(書類が削除された場合は`deleteDocument`が削除する)。checkpointはOCR本文を含み、`ocr-results`と同等の機微度。バケットのライフサイクルによる自動削除の設定は、別途確認する。
+
+  **対策(2026-12-02)**: バケットのlifecycleで、`ocr-checkpoints/`配下の1日経過したオブジェクトを自動削除する(`scripts/storage-lifecycle/ocr-checkpoints.json`、`matchesPrefix`で`ocr-checkpoints/`のみ)。適用: `gcloud storage buckets update gs://<バケット> --lifecycle-file=scripts/storage-lifecycle/ocr-checkpoints.json`(既存のlifecycleルールがあるバケットでは、設定が置換されるかを`describe`で確認し、既存ルールを含めた完全なファイルを渡すこと)。**適用前に、`matchesPrefix`が入っていることを必ず確認する**(抜けると、バケット全体の1日以上前のオブジェクトが削除される)。反映と削除は非同期(設定の反映に最大24時間)。ソフト削除(7日)が有効なバケットでは、削除後も7日間は復元可能な状態で残る。dev適用済み(2026-12-02)。kanameoneは、devで`ocr-checkpoints/`以外が消えていないことを翌日以降に確認してから適用する。新規クライアントの納品(`setup-tenant.sh`)への組込みは未対応。
 - 毎tick、入力PDF全体のダウンロードとパースは行う。
 - 保存失敗に伴うエラー(Storageの権限不備など)は、元のエラーの分類に従う。恒久的な失敗は`status:'error'`になる。
 - **長尺書類が待ち行列の先頭を占有する**: pendingの取得は`processedAt`の昇順で先頭5件のため、yieldした書類は`processedAt`も再試行条件も変わらず、次のtickでも先頭で再開される。その書類が完了するまで(例: 500ページ×35秒で約5時間)、後ろの新しい書類が待たされる。従来は、完了しない同じ書類が永久に先頭を占有していたため悪化ではないが、公平性は未対応。対策案(未実施): yield時に短い`retryAfter`を設定して1 tickおきに他の書類へ譲る。`retryAfter`の意味づけの変更を伴うため、決裁者の判断を待つ。
