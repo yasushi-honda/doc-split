@@ -72,7 +72,8 @@ stateDiagram-v2
     5. `describe`で設定内容と、ソフト削除設定が不変であることを確認する。
     6. 環境を戻す(`./scripts/switch-client.sh dev`)。
   - **正例の確認(積極的な確認、kanameone適用の前提)**: 「`processed/`などが消えていない」だけでは、削除がまだ走っていない段階でも通ってしまう。dev適用時に、試験用の合成オブジェクト2つを置いた(`ocr-checkpoints/lifecycle-probe/probe.json`=削除されるはず、`ocr-checkpoints-control/probe.json`=接頭辞の境界の対照で残るはず、2026-12-02 07:40 UTC作成)。作成から1日以上(翌日の夜以降)に、前者が通常の一覧から消え(`gcloud storage ls --soft-deleted`で復元可能な状態として見える)、後者が残っていることを確認してから、kanameoneへ適用する。
-  - 適用状況: dev適用済み(2026-12-02)。kanameone未適用。新規クライアントの納品(`setup-tenant.sh`)への組込みは未対応。
+  - 適用状況: dev適用済み(2026-12-02)。kanameone適用済み(2026-12-07、決裁者の番号単位の承認後)。適用前のkanameoneバケットにlifecycleは無く(置換なし)、適用後の`describe`でルール1件(`age`=1・`matchesPrefix`=`ocr-checkpoints/`・Delete)とソフト削除7日の不変を確認した。反映は最大24時間かかるため、`processed/`などが消えていないことの読み取り確認は反映後に行う(未実施)。cocoroは停止中のため対象外。新規クライアントの納品(`setup-tenant.sh`)への組込みは未対応。
+  - 正例の確認(dev、2026-12-07): `ocr-checkpoints/lifecycle-probe/probe.json`は通常の一覧から消えてソフト削除側に見え、`ocr-checkpoints-control/probe.json`は残った。接頭辞の境界は意図どおり。`processed/`など他領域への影響は、この確認では見ていない。
 - 毎tick、入力PDF全体のダウンロードとパースは行う。
 - 保存失敗に伴うエラー(Storageの権限不備など)は、元のエラーの分類に従う。恒久的な失敗は`status:'error'`になる。
 - **長尺書類が待ち行列の先頭を占有する**: pendingの取得は`processedAt`の昇順で先頭5件のため、yieldした書類は`processedAt`も再試行条件も変わらず、次のtickでも先頭で再開される。その書類が完了するまで(例: 500ページ×35秒で約5時間)、後ろの新しい書類が待たされる。従来は、完了しない同じ書類が永久に先頭を占有していたため悪化ではないが、公平性は未対応。対策案(未実施): yield時に短い`retryAfter`を設定して1 tickおきに他の書類へ譲る。`retryAfter`の意味づけの変更を伴うため、決裁者の判断を待つ。
