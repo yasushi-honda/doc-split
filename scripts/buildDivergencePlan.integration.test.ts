@@ -350,3 +350,44 @@ test('サマリー(summary)がoperations件数と整合する', async () => {
   assert.equal(plan.schemaVersion, 'divergence-resolution-plan-v1');
   assert.equal(plan.projectId, PROJECT_ID);
 });
+
+test('logコールバックにフォルダ名(利用者名等のPII)を渡さない(公開CIログ対策)。operationId・ID・reasonは出す', async () => {
+  const NAME_A = '秘匿対象甲子';
+  const NAME_B = '秘匿対象乙丑';
+  await db.collection('driveFolderLocks').doc('claim-log-1').set({
+    state: 'divergent',
+    folderId: 'f-log-1',
+    attempt: null,
+    divergentReason: 'parents-mismatch',
+    divergentAtMs: 1000,
+    parentId: 'expected-parent',
+    name: NAME_A,
+  });
+  // 実体が取得できない(404)経路・out-of-scope経路のログにも名前が出ないことを確認する
+  await db.collection('driveFolderLocks').doc('claim-log-2').set({
+    state: 'divergent',
+    folderId: 'f-log-missing',
+    attempt: null,
+    divergentReason: 'parents-mismatch',
+    divergentAtMs: 1000,
+    parentId: 'expected-parent',
+    name: NAME_B,
+  });
+
+  const messages: string[] = [];
+  await buildDivergencePlan(
+    DEPS_FACTORY([
+      { id: 'f-log-1', name: NAME_A, parents: ['wrong-parent'] },
+      { id: 'expected-parent', name: '期待親', parents: [] },
+    ]),
+    { ...BASE_OPTIONS, log: (m: string) => messages.push(m) }
+  );
+
+  assert.ok(messages.length > 0, 'ログが1件以上出力される');
+  for (const m of messages) {
+    assert.ok(!m.includes(NAME_A) && !m.includes(NAME_B), `ログにフォルダ名が含まれている: ${m}`);
+  }
+  const joined = messages.join('\n');
+  assert.ok(joined.includes('op-0001') && joined.includes('op-0002'), 'operationIdは出力される');
+  assert.ok(joined.includes('parents-mismatch') && joined.includes('expected-parent'), 'reasonと親フォルダIDは出力される');
+});
