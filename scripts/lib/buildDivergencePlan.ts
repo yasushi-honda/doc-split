@@ -92,7 +92,8 @@ export async function buildDivergencePlan(
     const claimUpdateTimeMs = doc.updateTime.toMillis();
     const operationId = `op-${String(operations.length + 1).padStart(4, '0')}`;
 
-    log(`--- ${operationId}: "${name}"（親フォルダ: ${parentId}、reason=${divergentReason}） ---`);
+    // フォルダ名は利用者名等のPIIを含みうる。公開リポジトリのActionsログに残るため出力しない(IDのみ)。
+    log(`--- ${operationId}: （親フォルダ: ${parentId}、reason=${divergentReason}） ---`);
 
     let actual: DriveEntitySnapshot | null = null;
     let actualUnreachable = false;
