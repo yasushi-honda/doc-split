@@ -1,6 +1,48 @@
 # ハンドオフメモ
 
-**更新日**: 2026-12-02(**長尺PDF(57ページ)のOCRが900秒で打ち切られ完了しない問題を、ページ単位の途中保存と自主中断で修正し(ADR-0033、PR #1241・#1242)、dev実測(71・160ページ)・kanameone反映まで完了**。結果は冒頭の節。2026-12-01: **kanameoneの本番稼働を読み取りで確認し、Issue #1238を誤検知としてクローズ**。結果は冒頭の節。2026-11-14: **`processocr_stalled`アラートの誤発火(リビジョン切替で旧系列だけ欠落と判定)の原因を特定し、テンプレート修正(PR #1235)をマージ、dev・kanameoneのポリシーへ適用済み**。2026-11-13: **利用者Bの書類42件を契約中のマスターへ付け替え済み(決裁者の承認・独立再読み取りで確認)。CSV取込の二重登録の修正(PR #1231)をマージし、devの実画面確認・kanameone反映まで完了**。2026-11-12: 複数名が載るFAXの手動複製ボタンを実装し、PR #1227をマージ、dev検証・kanameone反映まで完了。利用者Aの同姓同名マスターを統合。マニュアル・アプリ内ヘルプを更新(PR #1228)。利用者Bで「契約終了のマスターに契約中の方の書類42件が紐づき一覧に出ない」原因を特定し、契約終了の非表示ルールを修正(PR #1229、kanameone反映済み)。利用者Bの書類の付け替えは2026-11-13に実施。先方が仕様案と同姓同名の進め方を了承し、同姓同名の確認にも回答。以前の更新は各節と`docs/handoff/archive/`を参照。直近: 2026-11-11 仕様案と調査結果の送付、2026-11-05 向き補正の対照実験、2026-11-04 FAX帳票の向き補正をkanameoneへ反映)
+**更新日**: 2026-12-07(**kanameoneへ`ocr-checkpoints/`のlifecycle適用、divergent claim 2件の解決、classifyのログからフォルダ名を除去(PR #1250・#1251)**。結果は冒頭の節)。2026-12-02(**長尺PDF(57ページ)のOCRが900秒で打ち切られ完了しない問題を、ページ単位の途中保存と自主中断で修正し(ADR-0033、PR #1241・#1242)、dev実測(71・160ページ)・kanameone反映まで完了**。結果は冒頭の節。2026-12-01: **kanameoneの本番稼働を読み取りで確認し、Issue #1238を誤検知としてクローズ**。結果は冒頭の節。2026-11-14: **`processocr_stalled`アラートの誤発火(リビジョン切替で旧系列だけ欠落と判定)の原因を特定し、テンプレート修正(PR #1235)をマージ、dev・kanameoneのポリシーへ適用済み**。2026-11-13: **利用者Bの書類42件を契約中のマスターへ付け替え済み(決裁者の承認・独立再読み取りで確認)。CSV取込の二重登録の修正(PR #1231)をマージし、devの実画面確認・kanameone反映まで完了**。2026-11-12: 複数名が載るFAXの手動複製ボタンを実装し、PR #1227をマージ、dev検証・kanameone反映まで完了。利用者Aの同姓同名マスターを統合。マニュアル・アプリ内ヘルプを更新(PR #1228)。利用者Bで「契約終了のマスターに契約中の方の書類42件が紐づき一覧に出ない」原因を特定し、契約終了の非表示ルールを修正(PR #1229、kanameone反映済み)。利用者Bの書類の付け替えは2026-11-13に実施。先方が仕様案と同姓同名の進め方を了承し、同姓同名の確認にも回答。以前の更新は各節と`docs/handoff/archive/`を参照。直近: 2026-11-11 仕様案と調査結果の送付、2026-11-05 向き補正の対照実験、2026-11-04 FAX帳票の向き補正をkanameoneへ反映)
+
+## kanameoneのlifecycle適用・divergent claim 2件の解決・classifyのログのPII対策(2026-12-07、PR #1250・#1251)
+
+### 1. kanameoneへ`ocr-checkpoints/`のlifecycleを適用(ADR-0033の手順、決裁者の番号単位の承認後)
+- devのプローブ(`lifecycle-probe`側が通常の一覧から消えてソフト削除側に見え、`ocr-checkpoints-control`側が残る)で接頭辞の境界を確認してから適用した(読み取り)。
+- 適用前のkanameoneバケットにlifecycleは無く(置換なし)、ソフト削除は7日。`scripts/storage-lifecycle/ocr-checkpoints.json`を機械検証(ルール1件・`age`=1・`matchesPrefix`=`ocr-checkpoints/`のみ)してから`gcloud storage buckets update --lifecycle-file`で適用。適用後の`describe`でルール1件・ソフト削除7日の不変を独立に確認。`--project`・`--account`を明示したためシェルの gcloud 設定は変わらず、「devへ戻す」操作は不要だった。
+- **未実施**: 反映は最大24時間のため、`processed/`などが消えていないことの読み取り確認は反映後(条件待ち1)。`setup-tenant.sh`への組込みも未対応。ADR-0033の「適用状況」はPR #1251で更新済み。
+
+### 2. `claim_divergent_backlog_stale`アラート(kanameone、12-05 23:43 UTC発火)→ divergent 2件を解決
+- 原因: 日次の`driveFolderClaimDivergentSweep`が、3日以上未解決のdivergent claim 2件(件数は12-02の初回検知から2件のまま)を検知。2件とも`parents-mismatch`で、実体のフォルダはゴミ箱に無く、期待する親の2段下にあった(`inspect-drive-items`、ID単位・名前なし)。**12-02に発生した原因(誰が・いつ移動したか)は未調査**。
+- **ローカル実行の落とし穴(私の案内の不備)**: ローカルで`classify-drive-claim-divergence`を実行したところ、シェルの`GCLOUD_PROJECT=doc-split-dev`が残っていて、Drive認証のSecretをdevのプロジェクトから取得し、kanameoneのフォルダを404(`actual-folder-unreachable`)と誤判定した。`GCLOUD_PROJECT`・`GOOGLE_CLOUD_PROJECT`・`FIREBASE_PROJECT_ID`を対象プロジェクトに揃えて再実行したら正しく判定された(書き込みはなく、誤った分類結果は破棄)。**教訓: Secret Manager経由でDrive認証を取るスクリプトをローカルで実行するときは、`GCLOUD_PROJECT`/`GOOGLE_CLOUD_PROJECT`を対象環境に揃える**。
+- **公開ログのPII対策(PR #1250、`4eb90ee1`)**: `buildDivergencePlan.ts`が見出しログにDriveフォルダ名(利用者名等)を出し、リポジトリは公開のためActions経由だと実データ名が公開ログに残る状態だった。ID・reasonのみに変更し、「logコールバックにフォルダ名を渡さない」統合テストを追加(Red→Green、統合11件・scripts単体1001件PASS、CI success)。
+- **解決(SOP: Actionsのclassify→dry-run→本実行)**: classify(run 47717730474)で2件とも自動解決候補(`restore-expected`、直下の子entry 13件・8件、claimグラフ衝突0)。決裁者がdry-run(run 47718153160、error/drift 0)を番号単位で承認後、本実行を番号単位で承認。`execute-drive-claim-resync --execute --requeue`(run 47718555554): executed=2、requeue成功2件・再度error 0件、rollback manifest(2件)をartifactに保存(90日)。**実行後にclassifyを再実行(run 47718828725)し、divergent 0件を独立に確認**。書類2件の`driveExportStatus`が`exported`へ遷移したかは直接読んでおらず、requeueの成功ログまでの確認。
+- 先方のDriveでフォルダ2つを元の位置(期待する親の直下)へ戻した。先方が意図して整理した配置だった可能性は残る(未確認。決裁者は先方への確認なしの本実行を選択)。
+
+### 3. ローカルのADC
+- `gcloud auth application-default login`で取得し、作業後に`revoke --quiet`で失効済み(`--quiet`なしだと非対話で失敗する)。
+
+## 次のアクション
+
+### 即着手タスク
+- なし(executorとして今すぐ進められる作業はゼロ。下はすべて時間経過・指示待ち)。
+
+### 条件待ち(明示trigger付き)
+| # | 項目 | trigger | 充足時のタスク |
+|---|------|---------|--------------|
+| 1 | kanameoneのlifecycle反映後の確認 | 2026-12-08以降(適用から24時間経過) | `processed/`など`ocr-checkpoints/`以外が消えていないことを読み取りで確認し、ADR-0033に追記 |
+| 2 | `claim_divergent_backlog_stale`の解消確認 | 2026-12-07 23:39 UTC以降の日次sweep | `drivefolderclaimdivergentsweep`のログに`divergent backlog stale`が出ていないことを読み取りで確認 |
+| 3 | `setup-tenant.sh`へのlifecycle組込み | 新規クライアントの納品、または決裁者の指示 | ADR-0033の手順を組み込むPR |
+| 4 | 先方(かなめ様)の返信・「顧客」表記の残り・分割の操作性 | 先方からの連絡 | 内容に応じて対応 |
+| 5 | 46ページ超の書類の流入確認 / 待ち行列の公平性 | 長尺書類の流入 / yieldした書類が後続を待たせる事象 | `ocrYield`・`ocrResume`のログ確認 / 別PRで判断(ADR-0033) |
+
+### 却下候補(記録のみ)
+- 12-02のdivergent発生原因の調査(誰がいつフォルダを移動したか): 起点指示なし。SOPの「月間3件超で根本原因レビュー」の基準に達した場合、または決裁者の指示があれば着手。
+- `execute-drive-claim-resync`のrequeue時エラー文言(`error="..."`)にフォルダ名が出ないかの確認: 起点指示なし(今回は選択されなかった)。
+- Issue #901・#956・#238: 起点指示なし。cocoro関連の再開・デプロイ: 2026-10-26に再開しないと決定済み。
+
+### Issue Net変化
+- Close 0件・起票 0件・Net 0(今回はIssue起票なし。PR #1250・#1251のみ)。
+
+### 最終結論
+✅ **セッション終了可** — OPEN PRゼロ(本ハンドオフPR除く)・Git clean・即着手0件・条件待ち5件(いずれも時間経過か指示待ち)。残留プロセスなし。同根再発スキャン: 候補0件(#1250はログのPII対策で、症状の遮断ではない)。対症療法判定: 該当なし(divergentの解決はSOPに沿ったデータ復旧。**発生原因は未調査**で、これは却下候補に記録)。
 
 ## 長尺PDFのOCRを複数tickにまたいで完了させる(2026-12-02、ADR-0033、PR #1241・#1242、dev実測済み・kanameone反映済み)
 
