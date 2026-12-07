@@ -1,5 +1,5 @@
 ---
-updated: 2026-12-02
+updated: 2026-12-07
 ---
 <!-- 前ミッション(dev/kanameone/cocoro環境監査・保守検証)は2026-07-20完遂。全文はdocs/handoff/LATEST.md参照。 -->
 <!-- Google Drive連携Phase1 (MVP)実装ミッションは2026-07-22完了(PR#700マージ)。詳細は本ファイル末尾「Google Drive連携Phase1完遂」節+docs/handoff/LATEST.md参照。 -->
@@ -22,6 +22,8 @@ updated: 2026-12-02
 **同姓同名の件**(先方の依頼の2点目)は、2026-11-12に先方が確認の回答を返した(下記「🔄 中断点」)。利用者Aは統合済み。利用者Bは、契約終了のマスターに契約中の方の書類42件が紐づいていたと判明し、**付け替え済み**(2026-11-13、決裁者の番号単位の承認→実行→独立した再読み取りで、移す元0件・移す先42件を確認。詳細はLATEST.md)。
 
 **2026-12-01の確認(読み取りのみ)**: kanameoneの書類処理は健全(エラー・処理中・待機中0)、`duplicateDocumentForCustomers`のERROR 0件(過去30日)、Issue #1238は誤検知としてクローズ。`processOCR`の900秒timeoutが12-01に4件(キュー待ちで実行されないtickの打ち切りと判断したが、**12-02の発火は57ページの書類の実行中の打ち切りで、12-01の4件が同じ原因かは未確認**。12-02に長尺PDFの途中保存・自主中断(ADR-0033、PR #1241・#1242)をdev実測・kanameone反映まで完了、LATEST.md冒頭参照。書類の取りこぼしは確認されず。技術ドキュメント3点とヘルプへの反映もPR #1246でdev・kanameone反映済み。残りは2026-12-03夜以降のdevのlifecycle正例確認→kanameone適用・`setup-tenant.sh`組み込み)。条件待ち12番として追加。詳細はLATEST.md冒頭。AI側の即着手作業はなし。
+
+**2026-12-07**: kanameoneへ`ocr-checkpoints/`のlifecycle(1日で自動削除)を適用済み(ADR-0033、反映後の`processed/`等の確認は2026-12-08以降の条件待ち)。`claim_divergent_backlog_stale`アラートの原因だったdivergent claim 2件は、SOP(Actions: classify→dry-run→本実行`--execute --requeue`)で解決し、再分類で0件を確認(原因の調査は未実施)。classifyのログからフォルダ名を除くPR #1250をマージ。詳細はLATEST.md冒頭。AI側の即着手作業はなし。
 
 **完了の定義**:
 - [x] 先方(かなめ様)が仕様案に了承した(証明: 先方の返信。trigger=返信) 【2026-11-12: 窓口の担当者経由で「いただいた内容でお願いします」(複数名FAXの対応・同姓同名の件の両方)。決裁者が転送】
