@@ -72,7 +72,7 @@ stateDiagram-v2
     5. `describe`で設定内容と、ソフト削除設定が不変であることを確認する。
     6. 環境を戻す(`./scripts/switch-client.sh dev`)。
   - **正例の確認(積極的な確認、kanameone適用の前提)**: 「`processed/`などが消えていない」だけでは、削除がまだ走っていない段階でも通ってしまう。dev適用時に、試験用の合成オブジェクト2つを置いた(`ocr-checkpoints/lifecycle-probe/probe.json`=削除されるはず、`ocr-checkpoints-control/probe.json`=接頭辞の境界の対照で残るはず、2026-12-02 07:40 UTC作成)。作成から1日以上(翌日の夜以降)に、前者が通常の一覧から消え(`gcloud storage ls --soft-deleted`で復元可能な状態として見える)、後者が残っていることを確認してから、kanameoneへ適用する。
-  - 適用状況: dev適用済み(2026-12-02)。kanameone適用済み(2026-12-07、決裁者の番号単位の承認後)。適用前のkanameoneバケットにlifecycleは無く(置換なし)、適用後の`describe`でルール1件(`age`=1・`matchesPrefix`=`ocr-checkpoints/`・Delete)とソフト削除7日の不変を確認した。反映は最大24時間かかるため、`processed/`などが消えていないことの読み取り確認は反映後に行う(未実施)。cocoroは停止中のため対象外。新規クライアントの納品(`setup-tenant.sh`)への組込みは未対応。
+  - 適用状況: dev適用済み(2026-12-02)。kanameone適用済み(2026-12-07、決裁者の番号単位の承認後)。適用前のkanameoneバケットにlifecycleは無く(置換なし)、適用後の`describe`でルール1件(`age`=1・`matchesPrefix`=`ocr-checkpoints/`・Delete)とソフト削除7日の不変を確認した。**反映後の読み取り確認(2026-12-14、書き込みなし・件数のみ)**: lifecycleはルール1件のまま(`ocr-checkpoints/`のみ)・ソフト削除7日の不変を確認。`ocr-checkpoints/`は12-07〜12-14に毎日ソフト削除が出ており(計255件)、ルールは動作している。一方、`processed/`・`original/`にも12-07以降のソフト削除が計38件あった。38件とも現存せず(上書きの旧世代ではなく削除)、lifecycleの対象接頭辞に一致しないため、lifecycleによるものとは考えにくい。日付は`deleteDocument`(書類削除)の実行日(12-07〜09・11〜14)と一致し、実行のない12-10は削除もない。ただしStorageの監査ログが無効で削除の主体は直接確認できておらず、状況証拠にとどまる。ソフト削除の保持が7日のため、適用前との件数比較はできない。cocoroは停止中のため対象外。新規クライアントの納品(`setup-tenant.sh`)への組込みは未対応。
   - 正例の確認(dev、2026-12-07): `ocr-checkpoints/lifecycle-probe/probe.json`は通常の一覧から消えてソフト削除側に見え、`ocr-checkpoints-control/probe.json`は残った。接頭辞の境界は意図どおり。`processed/`など他領域への影響は、この確認では見ていない。
 - 毎tick、入力PDF全体のダウンロードとパースは行う。
 - 保存失敗に伴うエラー(Storageの権限不備など)は、元のエラーの分類に従う。恒久的な失敗は`status:'error'`になる。
