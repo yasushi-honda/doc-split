@@ -1,0 +1,34 @@
+/**
+ * CSV取込で名前を正規化(旧字体→新字体など)して保存するとき、元の表記を別表記(aliases)に保持する。
+ *
+ * かなめ様の相談⑤: 取込は名前を新字体に書き換えて保存し、元の表記(カイポケの旧字体)がどこにも残らず、
+ * カイポケの表記と見比べると食い違って見えた。保存名は変えず(既存のID・書類・Drive出力に影響させない)、
+ * 元の表記を別表記に足す。別表記は、書類のOCR照合で正式名が一致しなかったときの補助にだけ使われ、
+ * 1人の利用者の候補は1件に集約されるため、足してもOCRの割り当てや確定は変わらない。
+ *
+ * - 空白の違いだけ(全角スペース→半角など)では追加しない。
+ * - 既存の別表記は消さない(CSVに別表記の列がある場合は、従来どおり、その値に置き換えたうえで原表記を足す)。
+ * - 戻り値 undefined は「別表記を変更しない」(従来の「空欄=変更しない」と同じ意味)。
+ */
+export interface MergeOriginalNotationAliasInput {
+  /** CSVに書かれていた名前(正規化前) */
+  rawName: string
+  /** 保存する名前(正規化後) */
+  normalizedName: string
+  /** CSVの別表記の列を分解した値(列が空なら未指定) */
+  csvAliases?: string[]
+  /** 既存マスターの別表記(上書き取込のとき) */
+  existingAliases?: string[]
+}
+
+const stripSpaces = (s: string): string => s.replace(/\s+/g, '')
+
+export function mergeOriginalNotationAlias(input: MergeOriginalNotationAliasInput): string[] | undefined {
+  const raw = input.rawName.trim()
+  const csv = input.csvAliases && input.csvAliases.length > 0 ? input.csvAliases : undefined
+  const differs = raw !== '' && stripSpaces(raw) !== stripSpaces(input.normalizedName)
+  if (!differs) return csv
+
+  const base = csv ?? input.existingAliases ?? []
+  return base.includes(raw) ? [...base] : [...base, raw]
+}

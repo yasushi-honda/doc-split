@@ -20,6 +20,7 @@ import {
 } from 'firebase/firestore'
 import { db } from '@/lib/firebase'
 import { normalizeName } from '@/lib/textNormalizer'
+import { mergeOriginalNotationAlias } from '@/lib/originalNotationAlias'
 import type {
   CustomerMaster,
   DocumentMaster,
@@ -1359,8 +1360,13 @@ async function bulkImportCustomersWithActions(
   // 既存データを取得してマップ作成
   const snapshot = await getDocs(collection(db, COLLECTION_PATHS.customers))
   const existingByName = new Map<string, string>() // name -> docId
+  const existingAliasesById = new Map<string, string[]>() // docId -> 既存の別表記(上書き取込で消さないため)
   snapshot.docs.forEach(d => {
     existingByName.set(d.data().name, d.id)
+    const existingAliases = d.data().aliases
+    if (Array.isArray(existingAliases)) {
+      existingAliasesById.set(d.id, existingAliases.filter((a): a is string => typeof a === 'string'))
+    }
   })
 
   let added = 0
@@ -1397,7 +1403,14 @@ async function bulkImportCustomersWithActions(
       if (item.data.notes) {
         baseData.notes = item.data.notes
       }
-      const aliases = parseSeparatedListForImport(item.data.aliases, '|')
+      // 名前は新字体などへ正規化して保存する(既存のID・書類・Drive出力に影響させない)ため、
+      // 元の表記(CSVに書かれていた表記)を別表記に残す。既存の別表記は消さない(⑤)
+      const aliases = mergeOriginalNotationAlias({
+        rawName: item.data.name,
+        normalizedName,
+        csvAliases: parseSeparatedListForImport(item.data.aliases, '|'),
+        existingAliases: item.existingId ? existingAliasesById.get(item.existingId) : undefined,
+      })
       if (aliases) {
         baseData.aliases = aliases
       }

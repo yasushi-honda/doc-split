@@ -23,6 +23,7 @@ async function uploadCsv(csv: string) {
   const file = new File([csv], 'customers.csv', { type: 'text/csv' })
   // jsdomのFileにはtext()/arrayBuffer()が無いため補う
   Object.defineProperty(file, 'text', { value: () => Promise.resolve(csv) })
+  Object.defineProperty(file, 'arrayBuffer', { value: () => Promise.resolve(new TextEncoder().encode(csv).buffer) })
   fireEvent.change(input, { target: { files: [file] } })
 }
 

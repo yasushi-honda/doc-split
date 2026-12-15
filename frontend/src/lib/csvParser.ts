@@ -104,24 +104,49 @@ function parseCSVRecords(content: string): string[][] {
 }
 
 /**
+ * バイト列をCSVの文字列に復号する(UTF-8/Shift_JIS自動判定)。
+ *
+ * UTF-8として**厳密に**復号できれば、そのままUTF-8として扱う。置換文字(U+FFFD)を含んでいても、
+ * 補助漢字だけの名前(列名がASCII)でも、UTF-8のCSV全体をShift_JISで読み直して全行を化けさせない
+ * (Issue #1263。外字変換ツールは変換できないバイトをU+FFFDに置換するため、1行でもあると全行が化けた)。
+ * UTF-8として不正なバイト列(Shift_JIS)だけ、Shift_JISで復号する。
+ * 置換文字・外字の混入は、復号後の文字列を analyzeCSVText で検知して利用者に知らせる。
+ */
+export function decodeCSVBuffer(buffer: ArrayBuffer, fileName = ''): string {
+  void fileName
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(buffer)
+  } catch {
+    return new TextDecoder('shift_jis').decode(buffer)
+  }
+}
+
+/**
  * ファイルからCSVを読み込む（Shift_JIS/UTF-8自動判定）
  */
 export async function readCSVFile(file: File): Promise<string> {
-  // まずUTF-8で読み込み
-  let content = await file.text()
+  return decodeCSVBuffer(await file.arrayBuffer(), file.name)
+}
 
-  // 文字化けチェック（日本語が含まれるはずなのに含まれない、または異常な文字がある）
-  const hasGarbledText = /[\ufffd]/.test(content) ||
-    (!/[\u3040-\u309f\u30a0-\u30ff\u4e00-\u9fff]/.test(content) && file.name.endsWith('.csv'))
+export interface CSVTextAnalysis {
+  /** 私用領域(U+E000〜U+F8FF。Shift_JISの外字が変換される先)を含む行数 */
+  privateUseRows: number
+  /** 置換文字(U+FFFD。変換できなかった文字)を含む行数 */
+  replacementRows: number
+}
 
-  if (hasGarbledText) {
-    // Shift_JISで再読み込み
-    const decoder = new TextDecoder('shift_jis')
-    const buffer = await file.arrayBuffer()
-    content = decoder.decode(buffer)
+/**
+ * 復号後のCSV文字列から、外字(私用領域)と置換文字を含む行を数える。
+ * 取込のプレビューで、名前が外字・置換文字を含む可能性を利用者に知らせるために使う。
+ */
+export function analyzeCSVText(content: string): CSVTextAnalysis {
+  let privateUseRows = 0
+  let replacementRows = 0
+  for (const line of content.split(/\r\n|\n|\r/)) {
+    if (/[\uE000-\uF8FF]/.test(line)) privateUseRows++
+    if (/\uFFFD/.test(line)) replacementRows++
   }
-
-  return content
+  return { privateUseRows, replacementRows }
 }
 
 /**

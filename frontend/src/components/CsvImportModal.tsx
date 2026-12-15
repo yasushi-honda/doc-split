@@ -29,6 +29,8 @@ import { Checkbox } from '@/components/ui/checkbox'
 import {
   parseCSV,
   readCSVFile,
+  analyzeCSVText,
+  type CSVTextAnalysis,
   mapCustomerCSV,
   mapOfficeCSV,
   mapCareManagerCSV,
@@ -157,6 +159,8 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
   const [fileName, setFileName] = useState<string | null>(null)
   const [previewData, setPreviewData] = useState<PreviewRow[]>([])
   const [error, setError] = useState<string | null>(null)
+  // 外字(私用領域)・置換文字を含む行がある場合の注意(名前が正しく読めていない可能性)
+  const [textWarning, setTextWarning] = useState<CSVTextAnalysis | null>(null)
   const [importing, setImporting] = useState(false)
   const [checkingDuplicates, setCheckingDuplicates] = useState(false)
   const [result, setResult] = useState<BulkImportResultDetailed | null>(null)
@@ -248,10 +252,13 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
 
     setError(null)
     setResult(null)
+    setTextWarning(null)
     setFileName(file.name)
 
     try {
       const content = await readCSVFile(file)
+      const analysis = analyzeCSVText(content)
+      if (analysis.privateUseRows > 0 || analysis.replacementRows > 0) setTextWarning(analysis)
       const rows = parseCSV(content)
 
       if (rows.length === 0) {
@@ -457,6 +464,7 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
   const handleClose = () => {
     setFileName(null)
     setPreviewData([])
+    setTextWarning(null)
     setError(null)
     setResult(null)
     onClose()
@@ -528,6 +536,23 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
             <div className="text-sm text-gray-500">
               同名データをチェック中...
             </div>
+          )}
+
+          {/* 外字(私用領域)・置換文字の注意。取込自体は止めない(利用者が確認して判断する) */}
+          {textWarning && (
+            <Alert className="border-amber-200 bg-amber-50" role="status">
+              <AlertCircle className="h-4 w-4 text-amber-600" />
+              <AlertTitle>名前を正しく読み取れていない行があります</AlertTitle>
+              <AlertDescription>
+                {textWarning.privateUseRows > 0 && (
+                  <p>外字(特殊な文字)を含む行が{textWarning.privateUseRows}行あります。</p>
+                )}
+                {textWarning.replacementRows > 0 && (
+                  <p>変換できずに「�」になっている文字を含む行が{textWarning.replacementRows}行あります。</p>
+                )}
+                <p>このまま取り込むと、書類の利用者の判定(OCR照合)で一致しない場合があります。CSVの元データを確認してください。</p>
+              </AlertDescription>
+            </Alert>
           )}
 
           {/* エラー表示 */}
