@@ -163,6 +163,38 @@ describe('retryDriveExportCore (ADR-0022 Phase 1 Task8)', () => {
     expect(data.driveFileId).to.equal('already-done');
   });
 
+  it('分割元(status=split)のerror docは reason=split のDriveExportNotRetryableErrorをthrowし、何も書き込まない(「エラー状態ではありません」と食い違って見えないよう理由を区別する)', async () => {
+    const docId = await seedDocument({ status: 'split', driveExportStatus: 'error', driveExportError: '分割前のエラー' });
+    const { drive, createCalls } = makeFakeDrive();
+
+    let thrown: unknown;
+    try {
+      await retryDriveExportCore(db, docId, { drive, downloadFile: async () => Buffer.from('x') });
+    } catch (e) {
+      thrown = e;
+    }
+
+    expect(thrown).to.be.instanceOf(DriveExportNotRetryableError);
+    expect((thrown as DriveExportNotRetryableError).reason).to.equal('split');
+    expect(createCalls).to.have.lengthOf(0);
+    const data = await getDoc(docId);
+    expect(data.driveExportStatus).to.equal('error'); // 変化なし
+  });
+
+  it('exported の通常docは reason=not_retryable(分割元と区別される)', async () => {
+    const docId = await seedDocument({ driveExportStatus: 'exported', driveFileId: 'already-done' });
+    const { drive } = makeFakeDrive();
+
+    let thrown: unknown;
+    try {
+      await retryDriveExportCore(db, docId, { drive, downloadFile: async () => Buffer.from('x') });
+    } catch (e) {
+      thrown = e;
+    }
+
+    expect((thrown as DriveExportNotRetryableError).reason).to.equal('not_retryable');
+  });
+
   it('存在しないdocIdはDriveExportNotRetryableErrorをthrowする', async () => {
     const { drive } = makeFakeDrive();
 

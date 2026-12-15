@@ -186,6 +186,20 @@ describe('executeBulkVerifyDocumentTransaction', () => {
       })
     })
 
+    it('分割元(status=split)はトランザクション内で拒否し、何も書かずerror outcomeを返す(Drive出力の起動を防ぐ)', async () => {
+      txGetOverride = makeDocument({ status: 'split', verified: false })
+
+      const outcome = await executeBulkVerifyDocumentTransaction({} as never, 'doc-split', {
+        freshIdentityLookup: readyLookup,
+        uid: 'user-001',
+        email: 'test@example.com',
+      })
+
+      expect(outcome.status).toBe('error')
+      expect(mockTxUpdate).not.toHaveBeenCalled()
+      expect(mockTxSet).not.toHaveBeenCalled()
+    })
+
     it('runTransaction自体が例外を投げた場合もerror outcomeを返す', async () => {
       mockRunTransaction.mockRejectedValueOnce(new Error('transaction failed'))
 

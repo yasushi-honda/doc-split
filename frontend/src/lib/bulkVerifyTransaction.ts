@@ -16,6 +16,7 @@ import type { Document } from '../../../shared/types'
 import { planConfirmOnVerify, buildConfirmOnVerifyUpdate } from '../../../shared/confirmOnVerify'
 import type { CustomerIdentityLookup } from '../hooks/useMasters'
 import type { BulkVerifyDocOutcome } from './bulkVerifyOutcome'
+import { isSplitDocument } from './splitSource'
 
 export interface BulkVerifyDocTransactionOpts {
   /**
@@ -46,6 +47,11 @@ export async function executeBulkVerifyDocumentTransaction(
         throw new Error(`Document not found: ${docId}`)
       }
       const freshDoc = freshSnap.data() as Document
+      // 分割元(複数利用者が混在した元PDF)は確認済みにしない。verified=true の書込みで Drive出力が
+      // 起動し、一人の利用者のフォルダへ保存されうる(選択後に分割された書類も最新状態で拒否)
+      if (isSplitDocument(freshDoc)) {
+        throw new Error(`Split source document cannot be verified: ${docId}`)
+      }
 
       const txDecisions = freshIdentityLookup
         ? planConfirmOnVerify(freshDoc, {

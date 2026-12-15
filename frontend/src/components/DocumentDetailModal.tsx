@@ -35,6 +35,7 @@ import {
   useReprocessDocument,
   useDistributionSiblingCount,
   resolveDetailFields,
+  isSplitDocument,
   invalidateGroupQueries,
   markDocumentsInfiniteStale,
 } from '@/hooks/useDocuments'
@@ -850,7 +851,9 @@ export function DocumentDetailModal({ documentId, open, onOpenChange }: Document
   const handleDownload = () => {
     if (!downloadUrl || !document) return
 
-    if (!document.verified) {
+    // 分割元は確認済みにしない(Drive出力が起動して一人の利用者のフォルダへ保存されうる)ため、
+    // 確認ダイアログを出さず直接ダウンロードする
+    if (!document.verified && !isSplitDocument(document)) {
       // 未確認の場合は確認ダイアログを表示
       setShowDownloadDialog(true)
     } else {
@@ -887,7 +890,8 @@ export function DocumentDetailModal({ documentId, open, onOpenChange }: Document
 
   // 個別削除
   const handleDelete = async () => {
-    if (!documentId || isDeleting) return
+    // 分割元は削除しない(元PDFと親レコードが失われると分割元の参照・復旧ができなくなる)
+    if (!documentId || isDeleting || (document && isSplitDocument(document))) return
     setIsDeleting(true)
     try {
       await callFunction<{ documentId: string }, { success: boolean; warnings?: string[] }>(
@@ -955,8 +959,8 @@ export function DocumentDetailModal({ documentId, open, onOpenChange }: Document
       if (isEditing) {
         // 編集モードの場合は編集破棄の確認ダイアログを表示
         setShowEditCloseDialog(true)
-      } else if (document && !document.verified) {
-        // 未確認の場合はOCR確認ダイアログを表示
+      } else if (document && !document.verified && !isSplitDocument(document)) {
+        // 未確認の場合はOCR確認ダイアログを表示(分割元は確認済みにしないため出さない)
         setShowCloseDialog(true)
       } else {
         onOpenChange(newOpen)
@@ -984,7 +988,7 @@ export function DocumentDetailModal({ documentId, open, onOpenChange }: Document
     cancelEditing()
     setShowEditCloseDialog(false)
     // 編集キャンセル後、未確認の場合はOCR確認ダイアログを表示
-    if (document && !document.verified) {
+    if (document && !document.verified && !isSplitDocument(document)) {
       setShowCloseDialog(true)
     } else {
       onOpenChange(false)
@@ -1120,17 +1124,20 @@ export function DocumentDetailModal({ documentId, open, onOpenChange }: Document
                       <span className="hidden sm:inline">新しいタブで開く</span>
                     </Button>
                   )}
-                  {/* 削除ボタン（ホワイトリスト登録済みユーザーに許可、編集中は無効。Issue #1037） */}
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setShowDeleteDialog(true)}
-                    disabled={isEditing}
-                    className="text-red-600 border-red-300 hover:bg-red-50 disabled:opacity-40"
-                  >
-                    <Trash2 className="h-4 w-4 sm:mr-1" />
-                    <span className="hidden sm:inline">削除</span>
-                  </Button>
+                  {/* 削除ボタン（ホワイトリスト登録済みユーザーに許可、編集中は無効。Issue #1037）。
+                      分割元は削除できない(元PDFと親レコードの参照を保つ) */}
+                  {!isSplitDocument(document) && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setShowDeleteDialog(true)}
+                      disabled={isEditing}
+                      className="text-red-600 border-red-300 hover:bg-red-50 disabled:opacity-40"
+                    >
+                      <Trash2 className="h-4 w-4 sm:mr-1" />
+                      <span className="hidden sm:inline">削除</span>
+                    </Button>
+                  )}
                   {/* 閉じるボタン（独立・明確に表示） */}
                   <Button
                     variant="ghost"
@@ -1158,7 +1165,9 @@ export function DocumentDetailModal({ documentId, open, onOpenChange }: Document
                     key={`pdf-${urlRefreshKey}`} // キャッシュ回避のため強制再マウント
                     fileUrl={downloadUrl}
                     totalPages={document.totalPages}
-                    documentId={document.id}
+                    // 分割元は回転保存しない(親の fileUrl が回転後PDFに切り替わると、子PDFの復旧が
+                    // 分割時と異なるPDFから再生成されうる)。documentId を渡さないと保存ボタンが出ない
+                    documentId={isSplitDocument(document) ? undefined : document.id}
                     onRotationSaved={async () => {
                       // 回転保存後、URLキャッシュをクリア
                       setDownloadUrl(null)
@@ -1223,7 +1232,7 @@ export function DocumentDetailModal({ documentId, open, onOpenChange }: Document
                             markAsUnverified()
                           }
                         }}
-                        disabled={isEditing || isVerifying}
+                        disabled={isEditing || isVerifying || isSplitDocument(document)}
                         className={`data-[state=checked]:bg-green-500 cursor-pointer ${isVerifying ? 'opacity-50' : ''}`}
                       />
                       <span className={`text-xs font-medium ${document.verified ? 'text-green-700' : 'text-gray-500'}`}>
@@ -1620,7 +1629,8 @@ export function DocumentDetailModal({ documentId, open, onOpenChange }: Document
                   </div>
                 )}
 
-                {/* OCR確認ステータス（モバイルのみ表示） */}
+                {/* OCR確認ステータス（モバイルのみ表示。分割元は確認済みにしないため出さない） */}
+                {!isSplitDocument(document) && (
                 <div className="mt-4 rounded-lg border p-3 md:hidden">
                   <h4 className="mb-2 text-xs font-medium text-gray-500">OCR確認ステータス</h4>
                   {verifyError && (
@@ -1672,6 +1682,7 @@ export function DocumentDetailModal({ documentId, open, onOpenChange }: Document
                     </div>
                   )}
                 </div>
+                )}
 
                 {/* デスクトップ: アコーディオン */}
                 <div className="hidden md:block">

@@ -21,6 +21,7 @@ import {
   Timestamp,
   QueryConstraint,
 } from 'firebase/firestore'
+import { toast } from 'sonner'
 import { db } from '@/lib/firebase'
 import {
   appendReprocessClearToBatch,
@@ -236,7 +237,7 @@ async function requestReprocess({
   errorId,
   fileId,
   documentId,
-}: ReprocessParams): Promise<{ documentId: string | null; hasDistributionId: boolean }> {
+}: ReprocessParams): Promise<{ documentId: string | null; hasDistributionId: boolean; skipped?: boolean }> {
   // 対応するドキュメントを特定 (writeより先にread)。documentIdが分かっている場合は
   // それを直接使う。fileId検索へのフォールバックは、documentId未記録の古いerrorのみ
   // (複数顧客FAX複製機能導入後はfileId単独では兄弟docのどれかにヒットしうるため)。
@@ -264,7 +265,13 @@ async function requestReprocess({
 
   let hasDistributionId = false
   if (targetDocId) {
-    hasDistributionId = await appendReprocessClearToBatch(batch, targetDocId)
+    const cleared = await appendReprocessClearToBatch(batch, targetDocId)
+    // null = 分割元のためスキップ。エラー記録の更新(pending化)も含めて
+    // コミットしない(書類が再処理されないのにエラー記録だけが「対応中」になるのを防ぐ)
+    if (cleared === null) {
+      return { documentId: null, hasDistributionId: false, skipped: true }
+    }
+    hasDistributionId = cleared
   }
   await batch.commit()
   return { documentId: targetDocId, hasDistributionId }
@@ -275,7 +282,11 @@ export function useReprocessError() {
 
   return useMutation({
     mutationFn: requestReprocess,
-    onSuccess: ({ documentId, hasDistributionId }) => {
+    onSuccess: ({ documentId, hasDistributionId, skipped }) => {
+      if (skipped) {
+        toast.error('分割済みの書類のため、再処理できませんでした。エラー記録は「完了」にできます')
+        return
+      }
       queryClient.invalidateQueries({ queryKey: ['errors'] })
       queryClient.invalidateQueries({ queryKey: ['errorStats'] })
       if (documentId) {

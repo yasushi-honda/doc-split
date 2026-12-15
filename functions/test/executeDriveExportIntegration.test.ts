@@ -237,6 +237,22 @@ describe('executeDriveExport (ADR-0022 code-review CONFIRMED指摘対応: 所有
     expect(data.driveExportStatus).to.equal('error'); // 変化なし
   });
 
+  it('分割元(status=split)はクレームせずfalseを返し、Drive作成も状態変更もしない(複数利用者を含む元PDFが一人のフォルダへ保存されるのを防ぐ。リトライ・sweepも同じ共通経路)', async () => {
+    const docId = await seedDocument({ status: 'split', driveExportStatus: 'error' });
+    const { drive, createCalls } = makeFakeDrive();
+
+    const claimedFromError = await executeDriveExport(db, docId, { drive, downloadFile: async () => Buffer.from('x') }, 'error');
+    expect(claimedFromError).to.be.false;
+
+    const unsetId = await seedDocument({ status: 'split' });
+    const claimedFromUnset = await executeDriveExport(db, unsetId, { drive, downloadFile: async () => Buffer.from('x') }, undefined);
+    expect(claimedFromUnset).to.be.false;
+
+    expect(createCalls).to.have.lengthOf(0);
+    expect((await getDoc(docId)).driveExportStatus).to.equal('error'); // 変化なし
+    expect((await getDoc(unsetId)).driveExportStatus).to.equal(undefined);
+  });
+
   it('claimFromStatus=undefinedはdriveExportStatus未設定のdocのみクレームする', async () => {
     const docId = await seedDocument({ driveExportStatus: 'exported' });
     const { drive, createCalls } = makeFakeDrive();

@@ -57,6 +57,9 @@ import {
   useDocumentStats,
   useDocumentMasters,
   appendReprocessClearToBatch,
+  isReprocessBlockedStatus,
+  isSplitDocument,
+  actionableSelectedIds,
   invalidateGroupQueries,
   updateDocumentInListCache,
   documentsInfiniteQueryKey,
@@ -306,7 +309,7 @@ function DocumentRow({
 
   return (
     <tr className={rowClassName} onClick={() => {
-      if (showCheckbox && !isProcessing) {
+      if (showCheckbox && !isProcessing && !isSplitDocument(document)) {
         onSelectChange(!isSelected)
       } else {
         onClick()
@@ -317,7 +320,7 @@ function DocumentRow({
           <Checkbox
             checked={isSelected}
             onCheckedChange={(checked) => onSelectChange(checked === true)}
-            disabled={isProcessing}
+            disabled={isProcessing || isSplitDocument(document)}
           />
         </td>
       )}
@@ -473,6 +476,11 @@ export function DocumentsPage() {
   const { dateFrom, dateTo, dateField } = dateRange
   const filters: DocumentFilters = useMemo(() => ({
     status: effectiveStatusFilter === 'all' ? undefined : effectiveStatusFilter,
+    // 「分割元も表示」ON時は、選択中のステータスに加えて分割元(split)もクエリで取得する。
+    // 以前はクライアント側の除外にしか効かず、既定の「完了」では分割元が取得されなかった
+    // 「すべて」「処理中を含む」(ステータス未指定)では分割元も元々取得されるため付けない
+    // (付けるとクエリキーだけが変わり、切替のたびに同じ内容を再取得してしまう)
+    includeSplit: effectiveStatusFilter === 'all' ? undefined : showSplit,
     documentType: documentTypeFilter === 'all' ? undefined : documentTypeFilter,
     careManager: careManagerFilter === 'all' ? undefined : careManagerFilter,
     dateFrom,
@@ -480,7 +488,7 @@ export function DocumentsPage() {
     dateField,
     sortField,
     sortOrder,
-  }), [effectiveStatusFilter, documentTypeFilter, careManagerFilter, dateFrom, dateTo, dateField, sortField, sortOrder])
+  }), [effectiveStatusFilter, showSplit, documentTypeFilter, careManagerFilter, dateFrom, dateTo, dateField, sortField, sortOrder])
 
   // データ取得（無限スクロール対応）
   // 2026-09-08: pageSizeは`useInfiniteDocuments`の既定値(100)と一致させる必要があるため
@@ -683,7 +691,18 @@ export function DocumentsPage() {
     let outcomes: BulkVerifyDocOutcome[]
     let identityLookupFailed = false
     try {
-      ids = Array.from(selectedIds)
+      // 分割元(複数利用者が混在した元PDF)は確認済みにしない(Drive出力が起動して一人の
+      // 利用者のフォルダへ保存されうる)。選択後に分割された書類も一覧の最新状態で除く
+      ids = actionableSelectedIds(selectedIds, documentsData?.pages.flatMap(page => page.documents) ?? [])
+      if (ids.length === 0) {
+        toast.error('分割済み・一覧にない書類は確認済みにできません')
+        setIsBulkOperating(false)
+        return
+      }
+      // 一部だけ除外された場合も、選択した件数との差が分かるように伝える
+      if (ids.length < selectedIds.size) {
+        toast.info(`選択した${selectedIds.size}件のうち、分割済み・一覧にない${selectedIds.size - ids.length}件は対象外にしました`)
+      }
       uid = user.uid
       const email = user.email || ''
 
@@ -826,7 +845,7 @@ export function DocumentsPage() {
     } finally {
       setIsBulkOperating(false)
     }
-  }, [selectedIds, user, queryClient, clearSelection])
+  }, [selectedIds, user, queryClient, clearSelection, documentsData])
 
   // 一括再処理
   // ADR-0018 Phase D PR4b (Issue #547): 親doc + detail/main を同一batchでクリア。
@@ -844,20 +863,24 @@ export function DocumentsPage() {
       // だが、フィルタを変更すればpending/processing中docも選択可能なため、実行時に
       // 明示的に除外する(単体doc再処理ボタンは元々error/processedのみ表示のため対象外)。
       const allDocsForStatusCheck = documentsData?.pages.flatMap(page => page.documents) ?? []
+      // 分割元(split)も対象外: 再処理すると processed に戻り検索索引へ再登録されうる
       const inProgressIds = new Set(
         allDocsForStatusCheck
-          .filter((d) => d.status === 'pending' || d.status === 'processing')
+          .filter((d) => isReprocessBlockedStatus(d.status))
           .map((d) => d.id)
       )
       const ids = Array.from(selectedIds).filter((id) => !inProgressIds.has(id))
-      const skippedCount = selectedIds.size - ids.length
+      let skippedCount = selectedIds.size - ids.length
       if (ids.length === 0) {
-        toast.error(`選択した${skippedCount}件は処理中のため再処理をスキップしました`)
+        toast.error(`選択した${skippedCount}件は分割済み・処理中のため再処理をスキップしました`)
         setIsBulkOperating(false)
         return
       }
       const CHUNK_SIZE = 250
-      let succeededCount = 0
+      // 実際にコミットされた書類のID(書き込み直前のサーバー状態で分割元・処理中と分かって
+      // スキップされた書類は含めない。以前の ids.slice(0, succeededCount) だと途中にスキップが
+      // 入ったときに成功IDがずれる)
+      const committedIds: string[] = []
       let chunkFailed = false
 
       for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
@@ -876,9 +899,14 @@ export function DocumentsPage() {
             chunk.map((docId) => appendReprocessClearToBatch(batch, docId))
           )
           await batch.commit()
-          succeededCount += chunk.length
           // 単体再処理(useReprocessDocument)と同一フィールド集合でパッチする
           chunk.forEach((docId, idx) => {
+            // null = 書き込み直前に分割元・処理中と分かってスキップされた(何も書かれていない)
+            if (chunkHasDistributionId[idx] === null) {
+              skippedCount += 1
+              return
+            }
+            committedIds.push(docId)
             updateDocumentInListCache(queryClient, docId, {
               status: 'pending',
               ocrResult: '',
@@ -913,7 +941,8 @@ export function DocumentsPage() {
       // documentDetailキャッシュを無効化する (useDocuments.ts useReprocessDocument
       // と同じ理由、Issue #547) — DocumentDetailModalを開いていた文書が対象に
       // 含まれる場合、古いOCR内容が残存するのを防ぐ
-      const succeededIds = ids.slice(0, succeededCount)
+      const succeededCount = committedIds.length
+      const succeededIds = committedIds
       succeededIds.forEach((docId) => {
         queryClient.invalidateQueries({ queryKey: ['documentDetail', docId] })
       })
@@ -927,9 +956,14 @@ export function DocumentsPage() {
         toast.error(`一括再処理が途中で失敗しました（${succeededCount}/${ids.length}件完了）`)
       } else {
         clearSelection()
+        if (succeededCount === 0) {
+          // 事前除外後に残った書類も、書き込み直前のサーバー状態で全件スキップされた場合
+          toast.warning(`再処理できる書類がありませんでした（分割済み・処理中のため${skippedCount}件をスキップ）`)
+          return
+        }
         toast.success(
           skippedCount > 0
-            ? `${succeededCount}件を再処理キューに追加しました（処理中のため${skippedCount}件はスキップ）`
+            ? `${succeededCount}件を再処理キューに追加しました（分割済み・処理中のため${skippedCount}件はスキップ）`
             : `${succeededCount}件を再処理キューに追加しました`
         )
       }
@@ -945,7 +979,17 @@ export function DocumentsPage() {
   const handleBulkDelete = useCallback(async () => {
     if (selectedIds.size === 0) return
 
-    const deletingIds = new Set(selectedIds)
+    // 分割元は一括削除しない(元PDFと親レコードが失われると分割元の参照・復旧ができなくなる)。
+    // 選択後に分割された書類も一覧の最新状態で除く
+    const deletableIds = actionableSelectedIds(selectedIds, documentsData?.pages.flatMap(page => page.documents) ?? [])
+    if (deletableIds.length === 0) {
+      toast.error('分割済み・一覧にない書類は一括削除できません')
+      return
+    }
+    if (deletableIds.length < selectedIds.size) {
+      toast.info(`選択した${selectedIds.size}件のうち、分割済み・一覧にない${selectedIds.size - deletableIds.length}件は対象外にしました`)
+    }
+    const deletingIds = new Set(deletableIds)
 
     // 楽観的UI更新: 即座にリストから削除
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1021,7 +1065,7 @@ export function DocumentsPage() {
         queryClient.setQueryData(queryKey, data)
       })
     }
-  }, [selectedIds, queryClient, clearSelection, refreshDocumentList])
+  }, [selectedIds, queryClient, clearSelection, refreshDocumentList, documentsData])
 
   // 全ページのドキュメントをフラット化
   const allDocuments = useMemo(() => {
@@ -1065,10 +1109,14 @@ export function DocumentsPage() {
     return { documents: docs, hiddenByContractEndedCount: beforeContractFilterCount - docs.length }
   }, [allDocuments, showSplit, showUnverifiedOnly, showMultiCustomerOnly, showCareManagerUnassignedOnly, contractEndedLookup, showContractEnded])
 
+  // 一括選択できる件数(分割元を除く)
+  const selectableCount = useMemo(() => documents.filter(doc => !isSplitDocument(doc)).length, [documents])
+
   // 全選択/全解除（documentsの後に定義する必要あり）
   const handleSelectAll = useCallback((checked: boolean) => {
     if (checked) {
-      setSelectedIds(new Set(documents.map(doc => doc.id)))
+      // 分割元は一括操作の対象外(「分割元も表示」ONで一覧に出ていても選択しない)
+      setSelectedIds(new Set(documents.filter(doc => !isSplitDocument(doc)).map(doc => doc.id)))
     } else {
       setSelectedIds(new Set())
     }
@@ -1406,7 +1454,7 @@ export function DocumentsPage() {
                       {selectionMode && (
                         <th className="px-2 py-2 sm:px-3 sm:py-3 w-10">
                           <Checkbox
-                            checked={documents.length > 0 && selectedIds.size === documents.length}
+                            checked={selectableCount > 0 && selectedIds.size === selectableCount}
                             onCheckedChange={(checked) => handleSelectAll(checked === true)}
                           />
                         </th>

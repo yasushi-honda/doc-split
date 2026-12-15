@@ -170,9 +170,17 @@ export async function executeDriveExport(
   const docRef = firestore.doc(`documents/${docId}`);
   const runId = randomUUID();
 
+  let skippedAsSplitSource = false;
   const claimed = await firestore.runTransaction(async (tx) => {
     const snap = await tx.get(docRef);
     if (!snap.exists) {
+      return false;
+    }
+    // 分割元(status='split')はDrive出力しない。複数利用者が混在した元PDFで、利用者を変更・確定
+    // された分割元を出力すると、一人の利用者のフォルダへ保存されてしまう。トリガー・手動リトライ・
+    // 定期sweepのいずれもこの共通の入口を通るため、ここで一括して止める(driveExportStatusは変えない)。
+    if (snap.data()?.status === 'split') {
+      skippedAsSplitSource = true;
       return false;
     }
     const currentStatus = snap.data()?.driveExportStatus as DriveExportStatus | undefined;
@@ -190,6 +198,11 @@ export async function executeDriveExport(
   });
 
   if (!claimed) {
+    // 理由なしの false だと、手動リトライ・sweep から原因不明に見える。再試行(claimFromStatus 指定)
+    // のときだけ残す(通常のトリガー経路は verified の拒否で到達しないためログを増やさない)
+    if (skippedAsSplitSource && claimFromStatus !== undefined) {
+      console.warn(`[executeDriveExport] skip: split source document ${docId} (claimFromStatus=${claimFromStatus})`);
+    }
     return false;
   }
 
