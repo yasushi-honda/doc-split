@@ -209,6 +209,23 @@ describe('useDocumentVerification', () => {
     })
   })
 
+  describe('markAsVerified: 分割元は確認済みにしない(Drive出力の起動を防ぐ)', () => {
+    it('トランザクション内で読み直した status が split なら何も書かず false を返す(モーダルを開いた後に分割された場合も含む)', async () => {
+      // 画面上の document は processed でも、トランザクション内の最新状態が split
+      const shown = makeDocument({ verified: false, status: 'processed' })
+      txGetOverride = makeDocument({ verified: false, status: 'split' })
+      const { result } = renderHook(() => useDocumentVerification(shown))
+
+      let ok: boolean | undefined
+      await act(async () => {
+        ok = await result.current.markAsVerified()
+      })
+
+      expect(ok).toBe(false)
+      expect(mockTxUpdate).not.toHaveBeenCalled()
+    })
+  })
+
   // 2026-09-08追記(second-opinionレビュー指摘、Firestore読み取り過大バグ修正):
   // この書類がdocumentsInfiniteのどのvariantにもキャッシュされていない場合(グループ
   // 表示やdeep linkから開いた場合等)、updateDocumentInListCacheのパッチは無言のno-opに

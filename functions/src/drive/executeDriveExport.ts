@@ -175,6 +175,12 @@ export async function executeDriveExport(
     if (!snap.exists) {
       return false;
     }
+    // 分割元(status='split')はDrive出力しない。複数利用者が混在した元PDFで、利用者を変更・確定
+    // された分割元を出力すると、一人の利用者のフォルダへ保存されてしまう。トリガー・手動リトライ・
+    // 定期sweepのいずれもこの共通の入口を通るため、ここで一括して止める(driveExportStatusは変えない)。
+    if (snap.data()?.status === 'split') {
+      return false;
+    }
     const currentStatus = snap.data()?.driveExportStatus as DriveExportStatus | undefined;
     if (currentStatus !== claimFromStatus) {
       return false;

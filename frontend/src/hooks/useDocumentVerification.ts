@@ -22,6 +22,7 @@ import {
   CONFIRM_ON_VERIFY_SKIPPED_REASON_MESSAGE,
 } from '../../../shared/confirmOnVerify'
 import { fetchFreshCustomerIdentityLookup } from './useMasters'
+import { isSplitDocument } from '../lib/splitSource'
 
 interface UseDocumentVerificationResult {
   isUpdating: boolean
@@ -113,6 +114,11 @@ export function useDocumentVerification(document: Document | null | undefined): 
           throw new Error('Document not found')
         }
         const freshDoc = freshSnap.data() as Document
+        // 分割元(複数利用者が混在した元PDF)は確認済みにしない。verified=true の書込みで Drive出力が
+        // 起動し、一人の利用者のフォルダへ保存されうる(モーダルを開いた後に分割された場合も最新状態で拒否)
+        if (isSplitDocument(freshDoc)) {
+          throw new Error('分割済みの書類は確認済みにできません')
+        }
 
         const txDecisions = freshIdentityLookup
           ? planConfirmOnVerify(freshDoc, {

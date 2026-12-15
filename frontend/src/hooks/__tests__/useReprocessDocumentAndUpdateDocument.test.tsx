@@ -15,6 +15,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 
 const mockGetDoc = vi.fn()
+const mockGetDocFromServer = vi.fn()
 const mockDoc = vi.fn((...args: unknown[]) => ({ __ref: args }))
 const mockBatchUpdate = vi.fn()
 const mockBatchCommit = vi.fn().mockResolvedValue(undefined)
@@ -27,6 +28,7 @@ vi.mock('firebase/firestore', async () => {
     ...actual,
     doc: (...args: unknown[]) => mockDoc(...args),
     getDoc: (...args: unknown[]) => mockGetDoc(...args),
+    getDocFromServer: (...args: unknown[]) => mockGetDocFromServer(...args),
     writeBatch: (...args: unknown[]) => mockWriteBatch(...args),
     updateDoc: (...args: unknown[]) => mockUpdateDoc(...args),
   }
@@ -64,9 +66,8 @@ describe('useReprocessDocument (2026-08-06回帰テスト: グループキャッ
   })
 
   it('再処理成功時、document本体・documentsInfinite・グループ系(documentGroups/groupDocuments/groupStats)を全てinvalidateする', async () => {
-    mockGetDoc
-      .mockResolvedValueOnce({ data: () => ({}) }) // 親doc
-      .mockResolvedValueOnce({ exists: () => false }) // detail/main
+    mockGetDocFromServer.mockResolvedValueOnce({ data: () => ({}) }) // 親doc(サーバー読み取り)
+    mockGetDoc.mockResolvedValueOnce({ exists: () => false }) // detail/main
     const { wrapper, invalidateSpy } = createWrapper()
     const { result } = renderHook(() => useReprocessDocument(), { wrapper })
 

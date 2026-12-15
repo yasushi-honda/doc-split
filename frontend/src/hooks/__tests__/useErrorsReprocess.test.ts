@@ -42,6 +42,9 @@ vi.mock('../../lib/firebase', () => ({
   db: { type: 'firestore' },
 }))
 
+const mockToastError = vi.fn()
+vi.mock('sonner', () => ({ toast: { error: (...args: unknown[]) => mockToastError(...args), success: vi.fn() } }))
+
 const mockAppendReprocessClearToBatch = vi.fn().mockResolvedValue(false)
 const mockInvalidateDocumentAndGroupQueries = vi.fn()
 const mockUpdateDocumentInListCache = vi.fn()
@@ -118,6 +121,22 @@ describe('useReprocessError / requestReprocess', () => {
     expect(mockAppendReprocessClearToBatch).not.toHaveBeenCalled()
     expect(mockBatchCommit).toHaveBeenCalledTimes(1)
     expect(response).toEqual({ documentId: null, hasDistributionId: false })
+  })
+
+  it('対象書類が再処理できない状態(分割元・処理中)でスキップされた場合、エラー記録の更新もコミットせず、キャッシュもいじらず、利用者に通知する', async () => {
+    mockGetDoc.mockResolvedValue({ exists: () => true })
+    mockAppendReprocessClearToBatch.mockResolvedValueOnce(null)
+    const { result } = renderHook(() => useReprocessError())
+
+    const response = await act(async () =>
+      result.current.mutateAsync({ errorId: 'err-skip', fileId: 'f', documentId: 'split-doc' })
+    )
+
+    expect(mockBatchCommit).not.toHaveBeenCalled()
+    expect(response).toEqual({ documentId: null, hasDistributionId: false, skipped: true })
+    expect(mockUpdateDocumentInListCache).not.toHaveBeenCalled()
+    expect(mockInvalidateDocumentAndGroupQueries).not.toHaveBeenCalled()
+    expect(mockToastError).toHaveBeenCalledTimes(1)
   })
 
   describe('グループ表示キャッシュのinvalidate (2026-08-06: useDocumentEdit/useReprocessDocumentと同型の漏れを解消)', () => {

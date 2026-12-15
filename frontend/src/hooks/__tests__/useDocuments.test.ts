@@ -24,6 +24,10 @@ import {
   markDocumentsInfiniteStale,
   isDocumentsInfiniteVariantDirty,
   clearDocumentsInfiniteVariantDirty,
+  resolveStatusConstraintValues,
+  isSplitDocument,
+  isReprocessBlockedStatus,
+  excludeSplitIds,
 } from '../useDocuments'
 import type { Document } from '@shared/types'
 
@@ -1114,5 +1118,67 @@ describe('markDocumentsInfiniteStale (second-opinionレビュー指摘: 定型2�
     expect(isDocumentsInfiniteVariantDirty(key)).toBe(true)
 
     queryClient.clear()
+  })
+})
+
+describe('resolveStatusConstraintValues (④ 分割元も表示: 取得条件のステータス集合)', () => {
+  it('status未指定(すべて/処理中を含む)は絞り込まない(null)。分割元は元々含まれる', () => {
+    expect(resolveStatusConstraintValues({})).toBeNull()
+    expect(resolveStatusConstraintValues({ includeSplit: true })).toBeNull()
+  })
+
+  it('includeSplit未指定・false なら選択中のステータスだけ', () => {
+    expect(resolveStatusConstraintValues({ status: 'processed' })).toEqual(['processed'])
+    expect(resolveStatusConstraintValues({ status: 'processed', includeSplit: false })).toEqual(['processed'])
+  })
+
+  it('includeSplit=true なら、選択中のステータスに split を加える(完了・エラー・待機中・処理中すべて)', () => {
+    for (const status of ['processed', 'error', 'pending', 'processing'] as const) {
+      expect(resolveStatusConstraintValues({ status, includeSplit: true })).toEqual([status, 'split'])
+    }
+  })
+
+  it('status=split のときは重複させない(防御。UIからは選べない)', () => {
+    expect(resolveStatusConstraintValues({ status: 'split', includeSplit: true })).toEqual(['split'])
+    expect(resolveStatusConstraintValues({ status: 'split' })).toEqual(['split'])
+  })
+})
+
+describe('isSplitDocument / isReprocessBlockedStatus (分割元は一括操作・再処理の対象外)', () => {
+  it('status===split だけが分割元', () => {
+    expect(isSplitDocument({ status: 'split' })).toBe(true)
+    for (const status of ['processed', 'error', 'pending', 'processing'] as const) {
+      expect(isSplitDocument({ status })).toBe(false)
+    }
+  })
+
+  it('再処理できないのは split / pending / processing。processed と error は再処理できる', () => {
+    for (const status of ['split', 'pending', 'processing']) {
+      expect(isReprocessBlockedStatus(status)).toBe(true)
+    }
+    for (const status of ['processed', 'error']) {
+      expect(isReprocessBlockedStatus(status)).toBe(false)
+    }
+    // 欠損(不在doc・status未設定)は従来どおり再処理を妨げない(クリア対象が無い扱い)
+    expect(isReprocessBlockedStatus(undefined)).toBe(false)
+  })
+})
+
+describe('excludeSplitIds (一括操作の対象から分割元を除く)', () => {
+  const docs = [
+    { id: 'a', status: 'processed' },
+    { id: 'b', status: 'split' },
+    { id: 'c', status: 'error' },
+  ]
+
+  it('一覧の最新状態で split と分かるIDだけを除く(選択後に分割された書類も含む)', () => {
+    expect(excludeSplitIds(['a', 'b', 'c'], docs)).toEqual(['a', 'c'])
+    expect(excludeSplitIds(new Set(['b']), docs)).toEqual([])
+  })
+
+  it('一覧に無いIDはそのまま残す。空入力は空', () => {
+    expect(excludeSplitIds(['zzz'], docs)).toEqual(['zzz'])
+    expect(excludeSplitIds([], docs)).toEqual([])
+    expect(excludeSplitIds(['a'], [])).toEqual(['a'])
   })
 })

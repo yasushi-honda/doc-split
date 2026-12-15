@@ -13,6 +13,7 @@ import {
   getDocs,
   doc,
   getDoc,
+  getDocFromServer,
   updateDoc,
   writeBatch,
   type WriteBatch,
@@ -25,6 +26,9 @@ import {
 } from 'firebase/firestore'
 import { useState } from 'react'
 import { toast } from 'sonner'
+import { isReprocessBlockedStatus } from '@/lib/splitSource'
+// 分割元の共通判定は純関数として lib/splitSource.ts に置き、ここから再公開する(既存の呼び出し元・テスト互換)
+export { isSplitDocument, isReprocessBlockedStatus, excludeSplitIds } from '@/lib/splitSource'
 import { db } from '@/lib/firebase'
 import type { Document, DocumentStatus, DocumentMaster, OfficeMaster, SummaryField } from '@shared/types'
 import { markGroupDocumentsStale } from './useDocumentGroups'
@@ -113,6 +117,8 @@ export type SortOrder = 'asc' | 'desc'
 
 export interface DocumentFilters {
   status?: DocumentStatus
+  /** ON時は、選択中のステータスの書類に加えて分割元(status='split')も取得する(④「分割元も表示」) */
+  includeSplit?: boolean
   customerName?: string
   documentType?: string
   careManager?: string
@@ -555,13 +561,19 @@ export function getReprocessDetailClearFields() {
  * detail存在確認と同様に、読込と commit の間のレース(並行OCR完了によるdistributionId
  * 付与)は次のOCRパイプラインが再度dual-writeで上書きするため自己修復する。
  * 戻り値のhasDistributionIdは呼出元の楽観的更新(customerName等をブランクにしない)に使う。
+ * 戻り値 null は「再処理できない状態(split/pending/processing)のためスキップした」で、
+ * 呼出元は成功件数・楽観更新・エラー状態の書き換えに含めてはならない。
  */
 export async function appendReprocessClearToBatch(
   batch: WriteBatch,
   documentId: string
-): Promise<boolean> {
+): Promise<boolean | null> {
   const docRef = doc(db, 'documents', documentId)
-  const docSnap = await getDoc(docRef)
+  // 親書類の状態はキャッシュでなくサーバーから読む。オフライン時の古い 'processed' で
+  // 分割済み(split)の書類を pending に戻す書き込みを組まないため(読めなければ例外=書き込みを組まない)
+  const docSnap = await getDocFromServer(docRef)
+  // 分割元・処理中の書類は再処理しない(スキップ=null。配信IDなしの false とは区別する)
+  if (isReprocessBlockedStatus(docSnap.data()?.status)) return null
   const distributionId = docSnap.data()?.distributionId
   const hasDistributionId = typeof distributionId === 'string' && distributionId.length > 0
   batch.update(docRef, {
@@ -606,6 +618,11 @@ export function useReprocessDocument() {
       // 単一batchで原子的にコミット(他2箇所 useErrors/DocumentsPage と同一ヘルパー)
       const batch = writeBatch(db)
       const hasDistributionId = await appendReprocessClearToBatch(batch, documentId)
+      if (hasDistributionId === null) {
+        // 分割元・処理中の書類は再処理できない(何も書かずにスキップ)
+        toast.error('分割済み・処理中の書類は再処理できません')
+        return false
+      }
       await batch.commit()
       // 楽観的更新（即時UI反映）。distributionId保持docはcustomerName/customerConfirmedを
       // 実際にはクリアしない(GOAL.md task 6-2)ため、楽観的更新でも空表示にしない。
@@ -664,6 +681,22 @@ export function applySearchTextFilter(documents: Document[], searchText: string 
   )
 }
 
+/**
+ * 一覧クエリの status 制約値を決める(④「分割元も表示」)。
+ * - status 未指定(すべて/処理中を含む): 絞り込まない(null。分割元は元々含まれる)
+ * - includeSplit=true: [選択中のステータス, 'split']。既定の「完了」でも分割元が取得される
+ * - それ以外: [選択中のステータス]
+ * 以前は status=='processed' がクエリ側に付いたままチェックボックスが取得後の除外にしか
+ * 効かず、「分割元も表示」をONにしても分割元が一覧に出なかった。
+ */
+export function resolveStatusConstraintValues(
+  filters: Pick<DocumentFilters, 'status' | 'includeSplit'>
+): DocumentStatus[] | null {
+  if (!filters.status) return null
+  if (filters.includeSplit && filters.status !== 'split') return [filters.status, 'split']
+  return [filters.status]
+}
+
 async function fetchDocuments(
   filters: DocumentFilters,
   pageSize: number,
@@ -671,9 +704,14 @@ async function fetchDocuments(
 ): Promise<DocumentListResult> {
   const constraints: QueryConstraint[] = []
 
-  // ステータスフィルター
-  if (filters.status) {
-    constraints.push(where('status', '==', filters.status))
+  // ステータスフィルター(includeSplit のときは [選択中, 'split'] の in。単一なら従来どおり ==)
+  const statusValues = resolveStatusConstraintValues(filters)
+  if (statusValues) {
+    constraints.push(
+      statusValues.length === 1
+        ? where('status', '==', statusValues[0])
+        : where('status', 'in', statusValues)
+    )
   }
 
   // 顧客名フィルター
