@@ -145,6 +145,25 @@ describe('useSearch', () => {
     expect(mockCallFunction.mock.calls.length).toBeLessThanOrEqual(4)
   })
 
+  it('取り直しても食い違ったままなら、先頭ページと同じ結果集合のページだけを表示する(混在表示を出さない)', async () => {
+    let n = 0
+    mockCallFunction.mockImplementation(async () => {
+      n += 1
+      return page([`d${n}`], { hasMore: n % 2 === 1, matchMode: 'exact', resultSetId: `S${n}` })
+    })
+    const { wrapper } = createWrapper()
+    const { result } = renderHook(() => useSearch(), { wrapper })
+
+    act(() => result.current.search('北名古屋クリニック'))
+    await waitFor(() => expect(result.current.results).toHaveLength(1))
+    act(() => result.current.loadMore())
+    await waitFor(() => expect(mockCallFunction.mock.calls.length).toBeGreaterThanOrEqual(4))
+    await new Promise((r) => setTimeout(r, 200))
+
+    // 先頭ページ(1件)のみ。食い違った2ページ目は混ぜない
+    expect(result.current.results).toHaveLength(1)
+  })
+
   it('検索語を変えると、先頭から検索し直す(前の結果を引きずらない)', async () => {
     mockCallFunction
       .mockResolvedValueOnce(page(['a'], { matchMode: 'exact', resultSetId: 'S1' }))

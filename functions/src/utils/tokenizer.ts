@@ -349,6 +349,11 @@ export function normalizeForMatch(text: string): string {
 export interface QueryWordForMatch {
   /** 候補取得(索引引き)に使うトークン。1文字語・除外トークンのみの語では空になる */
   tokens: string[];
+  /**
+   * 候補取得(契約2)用トークン。`tokens` に加え、NFKC・ハイフン類統一をかけた表記からも作る
+   * (半角カナ「ﾋﾟｰｽ」や別種のダッシュ「ピ—ス」でも、全角の索引トークンに当たるようにする)
+   */
+  lookupTokens: string[];
   /** 照合用に正規化した語(長音を残す) */
   matchText: string;
 }
@@ -389,7 +394,19 @@ export function tokenizeQueryWordsForMatch(query: string): QueryWordForMatch[] {
     // 日付語は search/dateQuery.ts が fileDate の範囲で処理する。索引に無い除外トークンは引かない
     const tokens = [...new Set(wordTokens)].filter((t) => !isExcludedToken(t));
 
-    result.push({ tokens, matchText: normalizeForMatch(segment) });
+    const matchText = normalizeForMatch(segment);
+    // 照合用に正規化した表記からも候補取得トークンを作る(表記ゆれ吸収)
+    const altNormalized = normalizeForSearch(matchText);
+    const altTokens: string[] = [];
+    if (altNormalized && altNormalized !== normalized) {
+      if (altNormalized.length >= MIN_TOKEN_LENGTH && !STOP_WORDS.has(altNormalized)) {
+        altTokens.push(altNormalized);
+      }
+      altTokens.push(...generateBigrams(altNormalized));
+    }
+    const lookupTokens = [...new Set([...tokens, ...altTokens.filter((t) => !isExcludedToken(t))])];
+
+    result.push({ tokens, lookupTokens, matchText });
   }
   return result.filter((w) => w.matchText.length > 0);
 }

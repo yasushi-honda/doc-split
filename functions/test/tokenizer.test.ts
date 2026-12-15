@@ -450,14 +450,22 @@ describe('normalizeForMatch (完全一致優先の照合用正規化。長音・
 describe('tokenizeQueryWordsForMatch (候補取得用トークンと照合用文字列を語ごとに対で返す)', () => {
   it('語ごとに、既存の候補取得トークンと、長音を残した照合用文字列を返す', () => {
     const words = tokenizeQueryWordsForMatch('ピース');
-    expect(words).to.deep.equal([{ tokens: ['ピス'], matchText: 'ピース' }]);
+    expect(words).to.deep.equal([{ tokens: ['ピス'], lookupTokens: ['ピス'], matchText: 'ピース' }]);
+  });
+
+  it('半角カナ・別種ダッシュの表記は、lookupTokens に全角表記由来のトークンを加える(tokens は従来のまま)', () => {
+    const [kana] = tokenizeQueryWordsForMatch('ﾋﾟｰｽ');
+    expect(kana!.lookupTokens).to.include('ピス');
+    expect(kana!.tokens).to.not.include('ピス');
+    const [dash] = tokenizeQueryWordsForMatch('ピ—ス');
+    expect(dash!.lookupTokens).to.include('ピス');
   });
 
   it('候補取得トークンが空になる語(1文字語)も、照合用の語としては残す(「ピース 東」の東)', () => {
     const words = tokenizeQueryWordsForMatch('ピース 東');
     expect(words).to.have.length(2);
-    expect(words[0]).to.deep.equal({ tokens: ['ピス'], matchText: 'ピース' });
-    expect(words[1]).to.deep.equal({ tokens: [], matchText: '東' });
+    expect(words[0]).to.deep.equal({ tokens: ['ピス'], lookupTokens: ['ピス'], matchText: 'ピース' });
+    expect(words[1]).to.deep.equal({ tokens: [], lookupTokens: [], matchText: '東' });
   });
 
   it('除外トークン(数字のみ2文字以下など)の語も、照合用の語としては残す', () => {

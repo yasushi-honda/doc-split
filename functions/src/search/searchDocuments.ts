@@ -421,7 +421,9 @@ export const searchDocuments = onCall<SearchRequest>(
     // クエリを単語ごとにトークン化（AND検索用）
     // 候補取得用トークンと、完全一致の照合用文字列は、同じ分割から語ごとに対で作る
     const queryWords = tokenizeQueryWordsForMatch(dateFilters.remainingQuery);
-    const wordTokenGroups = queryWords.map((w) => w.tokens).filter((tokens) => tokens.length > 0);
+    const wordTokenGroups = queryWords
+      .map((w) => (useExactMatch ? w.lookupTokens : w.tokens))
+      .filter((tokens) => tokens.length > 0);
     if (wordTokenGroups.length === 0) {
       if (!dateRange) {
         return { documents: [], total: 0, hasMore: false };
@@ -584,6 +586,7 @@ export const searchDocuments = onCall<SearchRequest>(
 
     const sortableDocs: SortableSearchDoc[] = [];
     const orphanedDocIds: string[] = [];
+    let splitExcludedCount = 0;
     for (let i = 0; i < filteredDocs.length; i++) {
       const snapshot = allDocSnapshots[i]!;
       const docId = filteredDocs[i]!.docId;
@@ -600,7 +603,7 @@ export const searchDocuments = onCall<SearchRequest>(
       // isSplitSource=true は、再処理で status が processed に戻った分割元(別Issueで扱う既存の穴)。
       // 全文を読んでいる従来経路でも、読めるものは除外する
       if (data.status === 'split' || data.isSplitSource === true) {
-        orphanedDocIds.push(docId);
+        splitExcludedCount++;
         continue;
       }
       sortableDocs.push({
@@ -614,7 +617,7 @@ export const searchDocuments = onCall<SearchRequest>(
     if (orphanedDocIds.length > 0) {
       console.warn(
         `[searchDocuments] Orphaned index entries detected: ${orphanedDocIds.length}/${filteredDocs.length}`,
-        { query, sampleDocIds: orphanedDocIds.slice(0, 10) }
+        { queryLength: query.length, splitExcludedCount, sampleDocIds: orphanedDocIds.slice(0, 10) }
       );
     }
 

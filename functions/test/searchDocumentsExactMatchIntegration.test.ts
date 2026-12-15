@@ -155,6 +155,17 @@ describe('searchDocuments 完全一致優先 (contract: 2)', () => {
 
       expect(ids(r)).to.deep.equal(['peace']);
     });
+
+    it('半角カナ「ﾋﾟｰｽ」・別種のダッシュ「ピ—ス」でも、全角の事業所名「ピース」を候補に拾って一致する(codex review P2)', async () => {
+      await seedIndexed('peace', { officeName: 'ピース居宅介護支援事業所' });
+      await seedIndexed('pisu', { officeName: 'ピス居宅介護支援事業所' });
+
+      for (const q of ['ﾋﾟｰｽ', 'ピ—ス']) {
+        const r = await search(q, { contract: 2 });
+        expect(ids(r), q).to.deep.equal(['peace']);
+        expect(r.matchMode, q).to.equal('exact');
+      }
+    });
   });
 
   describe('完全一致が0件のときだけ従来の緩い一致にフォールバックする', () => {

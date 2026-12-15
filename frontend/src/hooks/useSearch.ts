@@ -188,8 +188,17 @@ export function useSearch(): UseSearchResult {
     queryClient.invalidateQueries({ queryKey: ['search'] });
   }, [queryClient]);
 
-  // 食い違いの検出中(取り直し前)は、食い違った結果を表示しない(先頭ページのみ)
-  const visiblePages = mismatch && !refetchedRef.current ? pages.slice(0, 1) : pages;
+  // 食い違いが残っている間(取り直し前・取り直し中・取り直し失敗・再び食い違い)は、先頭ページと
+  // 同じ結果集合の連続したページだけを表示する(重複・欠落のある混在表示を出さない)
+  const visiblePages = mismatch
+    ? pages.slice(
+        0,
+        Math.max(
+          1,
+          pages.findIndex((p) => p.resultSetId !== undefined && p.resultSetId !== firstSetId)
+        )
+      )
+    : pages;
 
   return {
     query,
