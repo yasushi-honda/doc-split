@@ -143,6 +143,27 @@ describe('sweepStuckDriveExports (ADR-0022 Phase 1 Task8)', () => {
     expect(data.driveExportStatus).to.equal('exported');
   });
 
+  it('分割元(status=split)のerror docは再エンキューされず、skippedに数えられ、Drive作成も状態変更もしない(分割時に残ったerrorが永久に再試行対象に居座らないよう、sweepはバッチ枠を消費せず次へ進む)', async () => {
+    const docId = await seedDocument({
+      status: 'split',
+      driveExportStatus: 'error',
+      driveExportError: '分割前に出ていたエラー',
+      updatedAt: admin.firestore.Timestamp.fromMillis(
+        Date.now() - DRIVE_EXPORT_ERROR_RETRY_THRESHOLD_MS - BUFFER_MS
+      ),
+    });
+    const { drive, createCalls } = makeFakeDrive();
+
+    const result = await sweepStuckDriveExports(db, {
+      drive,
+      downloadFile: async () => Buffer.from('x'),
+    });
+
+    expect(result).to.deep.equal({ requeued: 0, failed: 0, skipped: 1 });
+    expect(createCalls).to.have.lengthOf(0);
+    expect((await getDoc(docId)).driveExportStatus).to.equal('error');
+  });
+
   it('settings/features.driveExportAllowlistが設定されていても、対象外docIdのerror状態docは通常通り再エンキューされる(sweepはallowlist非対象という設計、Phase D/E再設計 Codex Finding1対応)', async () => {
     const docId = await seedDocument({
       driveExportStatus: 'error',

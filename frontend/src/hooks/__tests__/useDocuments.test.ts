@@ -28,6 +28,7 @@ import {
   isSplitDocument,
   isReprocessBlockedStatus,
   excludeSplitIds,
+  actionableSelectedIds,
 } from '../useDocuments'
 import type { Document } from '@shared/types'
 
@@ -1180,5 +1181,21 @@ describe('excludeSplitIds (一括操作の対象から分割元を除く)', () =
     expect(excludeSplitIds(['zzz'], docs)).toEqual(['zzz'])
     expect(excludeSplitIds([], docs)).toEqual([])
     expect(excludeSplitIds(['a'], [])).toEqual(['a'])
+  })
+})
+
+describe('actionableSelectedIds (一括確認済み・一括削除の対象ID。一覧にあり、分割元でないものだけ)', () => {
+  const docs = [
+    { id: 'a', status: 'processed' },
+    { id: 'b', status: 'split' },
+  ]
+
+  it('一覧に載っていて分割元でないIDだけを返す', () => {
+    expect(actionableSelectedIds(['a', 'b'], docs)).toEqual(['a'])
+  })
+
+  it('一覧に無いID(再読込後に消えた書類=その間に分割された可能性)は操作しない', () => {
+    expect(actionableSelectedIds(['a', 'zzz'], docs)).toEqual(['a'])
+    expect(actionableSelectedIds(['zzz'], docs)).toEqual([])
   })
 })

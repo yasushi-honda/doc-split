@@ -32,3 +32,14 @@ export function excludeSplitIds(ids: Iterable<string>, docs: ReadonlyArray<{ id:
 export function isReprocessBlockedStatus(status: string | undefined): boolean {
   return status === 'split' || status === 'pending' || status === 'processing'
 }
+
+/**
+ * 一括確認済み・一括削除の対象ID: 「現在の一覧に載っていて、分割元でない」ものだけ。
+ * 一覧を再読込した後も選択IDだけが残っていると、その間に分割された書類(再読込後の一覧には
+ * 載らない)を、一覧の最新状態で判定できないまま操作してしまう。一覧に無いIDは操作しない。
+ * (サーバー側の完全な競合防止は別PR)
+ */
+export function actionableSelectedIds(ids: Iterable<string>, docs: ReadonlyArray<{ id: string; status?: string }>): string[] {
+  const listedIds = new Set(docs.map((d) => d.id))
+  return excludeSplitIds(ids, docs).filter((id) => listedIds.has(id))
+}

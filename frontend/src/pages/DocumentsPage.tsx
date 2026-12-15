@@ -59,7 +59,7 @@ import {
   appendReprocessClearToBatch,
   isReprocessBlockedStatus,
   isSplitDocument,
-  excludeSplitIds,
+  actionableSelectedIds,
   invalidateGroupQueries,
   updateDocumentInListCache,
   documentsInfiniteQueryKey,
@@ -478,7 +478,9 @@ export function DocumentsPage() {
     status: effectiveStatusFilter === 'all' ? undefined : effectiveStatusFilter,
     // 「分割元も表示」ON時は、選択中のステータスに加えて分割元(split)もクエリで取得する。
     // 以前はクライアント側の除外にしか効かず、既定の「完了」では分割元が取得されなかった
-    includeSplit: showSplit,
+    // 「すべて」「処理中を含む」(ステータス未指定)では分割元も元々取得されるため付けない
+    // (付けるとクエリキーだけが変わり、切替のたびに同じ内容を再取得してしまう)
+    includeSplit: effectiveStatusFilter === 'all' ? undefined : showSplit,
     documentType: documentTypeFilter === 'all' ? undefined : documentTypeFilter,
     careManager: careManagerFilter === 'all' ? undefined : careManagerFilter,
     dateFrom,
@@ -691,7 +693,7 @@ export function DocumentsPage() {
     try {
       // 分割元(複数利用者が混在した元PDF)は確認済みにしない(Drive出力が起動して一人の
       // 利用者のフォルダへ保存されうる)。選択後に分割された書類も一覧の最新状態で除く
-      ids = excludeSplitIds(selectedIds, documentsData?.pages.flatMap(page => page.documents) ?? [])
+      ids = actionableSelectedIds(selectedIds, documentsData?.pages.flatMap(page => page.documents) ?? [])
       if (ids.length === 0) {
         toast.error('分割済みの書類は確認済みにできません')
         setIsBulkOperating(false)
@@ -970,7 +972,7 @@ export function DocumentsPage() {
 
     // 分割元は一括削除しない(元PDFと親レコードが失われると分割元の参照・復旧ができなくなる)。
     // 選択後に分割された書類も一覧の最新状態で除く
-    const deletableIds = excludeSplitIds(selectedIds, documentsData?.pages.flatMap(page => page.documents) ?? [])
+    const deletableIds = actionableSelectedIds(selectedIds, documentsData?.pages.flatMap(page => page.documents) ?? [])
     if (deletableIds.length === 0) {
       toast.error('分割済みの書類は一括削除できません')
       return

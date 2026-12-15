@@ -28,7 +28,7 @@ import { useState } from 'react'
 import { toast } from 'sonner'
 import { isReprocessBlockedStatus } from '@/lib/splitSource'
 // 分割元の共通判定は純関数として lib/splitSource.ts に置き、ここから再公開する(既存の呼び出し元・テスト互換)
-export { isSplitDocument, isReprocessBlockedStatus, excludeSplitIds } from '@/lib/splitSource'
+export { isSplitDocument, isReprocessBlockedStatus, excludeSplitIds, actionableSelectedIds } from '@/lib/splitSource'
 import { db } from '@/lib/firebase'
 import type { Document, DocumentStatus, DocumentMaster, OfficeMaster, SummaryField } from '@shared/types'
 import { markGroupDocumentsStale } from './useDocumentGroups'
