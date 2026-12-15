@@ -182,6 +182,50 @@ describe('一括インポート(上書き)の部分更新', () => {
       expect('isDuplicate' in data).toBe(false)
     })
 
+    it('元の名前(originalName)が渡されたとき、正規化後の保存名と一致するなら別表記に残す(取込画面の実際の経路)', async () => {
+      const { useBulkImportCustomersWithActions } = await import('../useMasters')
+      const { renderHook, act } = await import('@testing-library/react')
+      const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query')
+      const React = await import('react')
+      const wrapper = ({ children }: { children: React.ReactNode }) =>
+        React.createElement(QueryClientProvider, { client: new QueryClient() }, children)
+
+      const { result } = renderHook(() => useBulkImportCustomersWithActions(), { wrapper })
+      await act(async () => {
+        await result.current.mutateAsync([
+          // 取込画面は、照合時に name を正規化済みで渡し、元の表記は originalName に持ち回る
+          { data: { name: '沢村恵', originalName: '澤村惠', furigana: 'サワムラメグミ' }, action: 'add' },
+        ])
+      })
+
+      const [, data] = mockSetDoc.mock.calls[0] as [unknown, Record<string, unknown>]
+      expect(data.name).toBe('沢村恵')
+      expect(data.aliases).toEqual(['澤村惠'])
+    })
+
+    it('ID照合の行で、CSVの名前が別の名前(改名の試み)のときは、別表記に足さない(OCRの割り当てを変えない)', async () => {
+      mockGetDocs.mockResolvedValue({
+        docs: [{ id: 'cust-1', data: () => ({ name: '山田太郎', aliases: ['旧姓A'] }) }],
+      })
+      const { useBulkImportCustomersWithActions } = await import('../useMasters')
+      const { renderHook, act } = await import('@testing-library/react')
+      const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query')
+      const React = await import('react')
+      const wrapper = ({ children }: { children: React.ReactNode }) =>
+        React.createElement(QueryClientProvider, { client: new QueryClient() }, children)
+
+      const { result } = renderHook(() => useBulkImportCustomersWithActions(), { wrapper })
+      await act(async () => {
+        await result.current.mutateAsync([
+          // 名前は既存値に固定され、CSVに書かれていた別の名前は originalName に残る
+          { data: { name: '山田太郎', originalName: '鈴木花子', furigana: 'ヤマダタロウ' }, existingId: 'cust-1', action: 'overwrite' },
+        ])
+      })
+
+      const [, data] = mockUpdateDoc.mock.calls[0] as [unknown, Record<string, unknown>]
+      expect('aliases' in data).toBe(false)
+    })
+
     it('書き換わらない名前では、別表記を送信しない(既存の別表記を変更しない)', async () => {
       mockGetDocs.mockResolvedValue({
         docs: [{ id: 'cust-1', data: () => ({ name: '山田太郎', aliases: ['旧姓A'] }) }],

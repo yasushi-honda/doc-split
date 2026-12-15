@@ -1103,7 +1103,7 @@ export async function checkCareManagerDuplicatesWithDetails(
 // Issue #1036: notes・aliases列を追加
 export async function checkCustomerDuplicatesWithDetails(
   items: { name: string; furigana: string; careManagerName?: string; notes?: string; aliases?: string }[]
-): Promise<DuplicateCheckResultWithDetails<{ name: string; furigana: string; careManagerName?: string; notes?: string; aliases?: string; id?: string }>[]> {
+): Promise<DuplicateCheckResultWithDetails<{ name: string; furigana: string; careManagerName?: string; notes?: string; aliases?: string; id?: string; originalName?: string }>[]> {
   const snapshot = await getDocs(collection(db, COLLECTION_PATHS.customers))
   type ExistingCustomer = { name: string; furigana: string; careManagerName?: string; notes?: string; aliases?: string; id: string }
   // 同名の既存は全件を保持する(氏名キーで1件に畳むと、最後の1件だけが照合対象になり、すでにいる人の行でも
@@ -1133,6 +1133,8 @@ export async function checkCustomerDuplicatesWithDetails(
     // CSV側だけ整えると、保存済みと同じ文字列の行が不一致に変わり、かえって二重登録になる
     const csvData = {
       name: normalizedName,
+      // CSVに書かれていた名前(正規化前)。照合には使わず、保存時に元の表記を別表記へ残すために持ち回る
+      originalName: item.name,
       furigana: item.furigana,
       careManagerName: item.careManagerName || '',
       notes: item.notes || '',
@@ -1349,7 +1351,7 @@ export function useBulkImportCareManagersWithActions() {
 
 // --- 顧客の上書き対応インポート ---
 interface CustomerImportItem {
-  data: { name: string; furigana: string; careManagerName?: string; notes?: string; aliases?: string }
+  data: { name: string; originalName?: string; furigana: string; careManagerName?: string; notes?: string; aliases?: string }
   existingId?: string
   action: ImportAction
 }
@@ -1405,8 +1407,11 @@ async function bulkImportCustomersWithActions(
       }
       // 名前は新字体などへ正規化して保存する(既存のID・書類・Drive出力に影響させない)ため、
       // 元の表記(CSVに書かれていた表記)を別表記に残す。既存の別表記は消さない(⑤)
+      // 元の表記は、正規化すると保存名と同じになる場合だけ足す(ID照合の行でCSVの名前が別の名前=
+      // 改名の試みのときに、別表記へ足してOCRの割り当てを変えないため)
+      const originalName = item.data.originalName ?? item.data.name
       const aliases = mergeOriginalNotationAlias({
-        rawName: item.data.name,
+        rawName: normalizeName(originalName) === normalizedName ? originalName : '',
         normalizedName,
         csvAliases: parseSeparatedListForImport(item.data.aliases, '|'),
         existingAliases: item.existingId ? existingAliasesById.get(item.existingId) : undefined,

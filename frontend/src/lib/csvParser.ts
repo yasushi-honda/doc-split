@@ -154,6 +154,8 @@ export function analyzeCSVText(content: string): CSVTextAnalysis {
  */
 export interface CustomerCSVRow {
   name: string
+  /** CSVに書かれていた名前(正規化前)。取込の照合時に付与され、元の表記を別表記に残すために使う */
+  originalName?: string
   furigana: string
   isDuplicate: boolean
   careManagerName?: string

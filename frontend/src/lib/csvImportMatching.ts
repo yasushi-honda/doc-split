@@ -75,7 +75,8 @@ export function matchRowsById<T extends CsvRowWithId>(
         idMatchRows.push({
           csvRow: row,
           existing,
-          resolvedData: { ...row, name: existing.name },
+          // originalName: CSVに書かれていた名前(正規化・既存値への固定の前)。元の表記を別表記に残すために使う
+          resolvedData: { ...row, name: existing.name, originalName: row.name },
         })
         continue
       }

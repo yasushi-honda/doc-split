@@ -183,6 +183,8 @@ function CustomersMaster() {
         return {
           data: {
             name: csvRow.name,
+            // 照合時に持ち回った、CSVに書かれていた名前(正規化前)。元の表記を別表記に残すために使う
+            originalName: csvRow.originalName,
             furigana: csvRow.furigana,
             careManagerName: csvRow.careManagerName,
             notes: csvRow.notes,

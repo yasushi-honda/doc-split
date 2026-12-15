@@ -63,6 +63,12 @@ describe('matchRowsById', () => {
     expect(result.idMatchRows[0]?.csvRow.name).toBe('山田太郎(改名後)')
   })
 
+  it('ID一致行の書込み用データには、CSVに書かれていた名前が originalName として残る(元の表記を別表記へ残すため)', () => {
+    const rows: Row[] = [{ id: 'cust-1', name: '山田太郎(改名後)' }]
+    const result = matchRowsById(rows, existing)
+    expect((result.idMatchRows[0]?.resolvedData as unknown as { originalName?: string }).originalName).toBe('山田太郎(改名後)')
+  })
+
   it('CSV内でID列が重複している行はduplicateIdsに記録され、idMatchRowsには含めない', () => {
     const rows: Row[] = [
       { id: 'cust-1', name: '山田太郎' },
