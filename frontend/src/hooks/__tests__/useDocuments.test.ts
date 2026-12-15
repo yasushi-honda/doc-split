@@ -1153,7 +1153,7 @@ describe('isSplitDocument / isReprocessBlockedStatus (分割元は一括操作�
     }
   })
 
-  it('再処理できないのは split / pending / processing。processed と error は再処理できる', () => {
+  it('一括再処理の事前除外の対象は split / pending / processing。processed と error は再処理できる', () => {
     for (const status of ['split', 'pending', 'processing']) {
       expect(isReprocessBlockedStatus(status)).toBe(true)
     }

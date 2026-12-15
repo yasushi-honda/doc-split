@@ -93,8 +93,8 @@ describe('appendReprocessClearToBatch', () => {
     expect(mockBatchUpdate).toHaveBeenCalledTimes(1)
   })
 
-  describe('分割元・処理中の書類はスキップする (④ 分割元も表示)', () => {
-    it.each(['split', 'pending', 'processing'])('status=%s は何も書かず null(スキップ)を返す。配信IDなしの false とは区別される', async (status) => {
+  describe('分割元の書類はスキップする (④ 分割元も表示)', () => {
+    it.each(['split'])('status=%s は何も書かず null(スキップ)を返す。配信IDなしの false とは区別される', async (status) => {
       mockGetDocFromServer.mockResolvedValueOnce({ data: () => ({ status, distributionId: 'orig-doc-1' }) })
       const result = await appendReprocessClearToBatch(batch, 'doc-skip')
 
@@ -105,7 +105,8 @@ describe('appendReprocessClearToBatch', () => {
       expect(mockGetDoc).not.toHaveBeenCalled()
     })
 
-    it.each(['processed', 'error'])('status=%s は従来どおりクリアを積む', async (status) => {
+    // pending/processing は止めない(processing のまま固着した書類の復旧にエラー画面・個別再処理が使われる)
+    it.each(['processed', 'error', 'pending', 'processing'])('status=%s は従来どおりクリアを積む', async (status) => {
       mockGetDocFromServer.mockResolvedValueOnce({ data: () => ({ status }) })
       mockGetDoc.mockResolvedValueOnce({ exists: () => false })
       const result = await appendReprocessClearToBatch(batch, 'doc-ok')

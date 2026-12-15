@@ -28,6 +28,8 @@ export class DriveExportNotRetryableError extends Error {
     super(`document ${docId} is not in a retryable (error) state, or does not exist`);
     this.name = 'DriveExportNotRetryableError';
   }
+  /** 'split': 分割元のためDrive出力の対象外(エラー状態でも再試行できない)。それ以外は不在または非エラー状態 */
+  reason: 'split' | 'not_retryable' = 'not_retryable';
 }
 
 export interface RetryDriveExportResult {
@@ -47,7 +49,14 @@ export async function retryDriveExportCore(
 ): Promise<RetryDriveExportResult> {
   const claimed = await executeDriveExport(firestore, docId, exportDeps, 'error');
   if (!claimed) {
-    throw new DriveExportNotRetryableError(docId);
+    const err = new DriveExportNotRetryableError(docId);
+    // 分割元(status='split')はクレーム側で弾かれる。理由を区別して管理者に伝える(「エラー状態ではありません」だと
+    // エラー一覧に error と出ている書類と食い違って見えるため)
+    const snap = await firestore.doc(`documents/${docId}`).get();
+    if (snap.data()?.status === 'split') {
+      err.reason = 'split';
+    }
+    throw err;
   }
 
   const finalSnap = await firestore.doc(`documents/${docId}`).get();
@@ -91,6 +100,12 @@ export const retryDriveExport = onCall(
       return await retryDriveExportCore(db, docId);
     } catch (error) {
       if (error instanceof DriveExportNotRetryableError) {
+        if (error.reason === 'split') {
+          throw new HttpsError(
+            'failed-precondition',
+            '分割済みの書類はDrive出力の対象外のため、リトライできません'
+          );
+        }
         throw new HttpsError(
           'failed-precondition',
           'リトライ対象外です(ドキュメントが存在しないか、エラー状態ではありません)'

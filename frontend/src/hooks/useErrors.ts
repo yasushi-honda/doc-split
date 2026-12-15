@@ -266,7 +266,7 @@ async function requestReprocess({
   let hasDistributionId = false
   if (targetDocId) {
     const cleared = await appendReprocessClearToBatch(batch, targetDocId)
-    // null = 再処理できない状態(分割元・処理中)でスキップ。エラー記録の更新(pending化)も含めて
+    // null = 分割元のためスキップ。エラー記録の更新(pending化)も含めて
     // コミットしない(書類が再処理されないのにエラー記録だけが「対応中」になるのを防ぐ)
     if (cleared === null) {
       return { documentId: null, hasDistributionId: false, skipped: true }
@@ -284,7 +284,7 @@ export function useReprocessError() {
     mutationFn: requestReprocess,
     onSuccess: ({ documentId, hasDistributionId, skipped }) => {
       if (skipped) {
-        toast.error('分割済み・処理中の書類のため、再処理できませんでした')
+        toast.error('分割済みの書類のため、再処理できませんでした。エラー記録は「完了」にできます')
         return
       }
       queryClient.invalidateQueries({ queryKey: ['errors'] })

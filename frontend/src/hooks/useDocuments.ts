@@ -26,7 +26,7 @@ import {
 } from 'firebase/firestore'
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { isReprocessBlockedStatus } from '@/lib/splitSource'
+import { isSplitDocument } from '@/lib/splitSource'
 // 分割元の共通判定は純関数として lib/splitSource.ts に置き、ここから再公開する(既存の呼び出し元・テスト互換)
 export { isSplitDocument, isReprocessBlockedStatus, excludeSplitIds, actionableSelectedIds } from '@/lib/splitSource'
 import { db } from '@/lib/firebase'
@@ -561,7 +561,7 @@ export function getReprocessDetailClearFields() {
  * detail存在確認と同様に、読込と commit の間のレース(並行OCR完了によるdistributionId
  * 付与)は次のOCRパイプラインが再度dual-writeで上書きするため自己修復する。
  * 戻り値のhasDistributionIdは呼出元の楽観的更新(customerName等をブランクにしない)に使う。
- * 戻り値 null は「再処理できない状態(split/pending/processing)のためスキップした」で、
+ * 戻り値 null は「分割元(status='split')のためスキップした」で、
  * 呼出元は成功件数・楽観更新・エラー状態の書き換えに含めてはならない。
  */
 export async function appendReprocessClearToBatch(
@@ -572,8 +572,10 @@ export async function appendReprocessClearToBatch(
   // 親書類の状態はキャッシュでなくサーバーから読む。オフライン時の古い 'processed' で
   // 分割済み(split)の書類を pending に戻す書き込みを組まないため(読めなければ例外=書き込みを組まない)
   const docSnap = await getDocFromServer(docRef)
-  // 分割元・処理中の書類は再処理しない(スキップ=null。配信IDなしの false とは区別する)
-  if (isReprocessBlockedStatus(docSnap.data()?.status)) return null
+  // 分割元は再処理しない(スキップ=null。配信IDなしの false とは区別する)。pending/processing は
+  // ここでは止めない: 個別再処理・エラー画面は、processing のまま固着した書類の復旧にも使われる
+  // (一括再処理だけは画面側で pending/processing も事前に除外する。PR #677)
+  if (isSplitDocument(docSnap.data() ?? {})) return null
   const distributionId = docSnap.data()?.distributionId
   const hasDistributionId = typeof distributionId === 'string' && distributionId.length > 0
   batch.update(docRef, {
@@ -619,8 +621,8 @@ export function useReprocessDocument() {
       const batch = writeBatch(db)
       const hasDistributionId = await appendReprocessClearToBatch(batch, documentId)
       if (hasDistributionId === null) {
-        // 分割元・処理中の書類は再処理できない(何も書かずにスキップ)
-        toast.error('分割済み・処理中の書類は再処理できません')
+        // 分割元は再処理できない(何も書かずにスキップ)
+        toast.error('分割済みの書類は再処理できません')
         return false
       }
       await batch.commit()
@@ -697,7 +699,7 @@ export function resolveStatusConstraintValues(
   return [filters.status]
 }
 
-async function fetchDocuments(
+export async function fetchDocuments(
   filters: DocumentFilters,
   pageSize: number,
   afterDoc?: DocumentSnapshot

@@ -38,8 +38,9 @@ vi.mock('../../lib/firebase', () => ({
   db: { type: 'firestore' },
 }))
 
+const mockToastError = vi.fn()
 vi.mock('sonner', () => ({
-  toast: { success: vi.fn(), error: vi.fn() },
+  toast: { success: vi.fn(), error: (...args: unknown[]) => mockToastError(...args) },
 }))
 
 import { useReprocessDocument, useUpdateDocument } from '../useDocuments'
@@ -83,10 +84,35 @@ describe('useReprocessDocument (2026-08-06回帰テスト: グループキャッ
     expect(invalidatedKeys).toContainEqual(['groupStats'])
   })
 
+  it('分割元(status=split)は何も書かず、楽観的更新・キャッシュのinvalidateもせず、利用者に通知してfalseを返す', async () => {
+    mockGetDocFromServer.mockResolvedValueOnce({ data: () => ({ status: 'split' }) })
+    const { wrapper, invalidateSpy } = createWrapper()
+    const { result } = renderHook(() => useReprocessDocument(), { wrapper })
+
+    const success = await act(async () => result.current.reprocess('split-doc'))
+
+    expect(success).toBe(false)
+    expect(mockBatchUpdate).not.toHaveBeenCalled()
+    expect(mockBatchCommit).not.toHaveBeenCalled()
+    expect(invalidateSpy).not.toHaveBeenCalled()
+    expect(mockToastError).toHaveBeenCalledTimes(1)
+  })
+
+  it('processing のまま固着した書類は従来どおり再処理できる(エラー画面・個別再処理は復旧にも使われる)', async () => {
+    mockGetDocFromServer.mockResolvedValueOnce({ data: () => ({ status: 'processing' }) })
+    mockGetDoc.mockResolvedValueOnce({ exists: () => false })
+    const { wrapper } = createWrapper()
+    const { result } = renderHook(() => useReprocessDocument(), { wrapper })
+
+    const success = await act(async () => result.current.reprocess('stuck-doc'))
+
+    expect(success).toBe(true)
+    expect(mockBatchCommit).toHaveBeenCalledTimes(1)
+  })
+
   it('batch commit失敗時はグループキャッシュをinvalidateせずfalseを返す', async () => {
-    mockGetDoc
-      .mockResolvedValueOnce({ data: () => ({}) })
-      .mockResolvedValueOnce({ exists: () => false })
+    mockGetDocFromServer.mockResolvedValueOnce({ data: () => ({}) })
+    mockGetDoc.mockResolvedValueOnce({ exists: () => false })
     mockBatchCommit.mockRejectedValueOnce(new Error('commit failed'))
     const { wrapper, invalidateSpy } = createWrapper()
     const { result } = renderHook(() => useReprocessDocument(), { wrapper })

@@ -164,6 +164,29 @@ describe('sweepStuckDriveExports (ADR-0022 Phase 1 Task8)', () => {
     expect((await getDoc(docId)).driveExportStatus).to.equal('error');
   });
 
+  it('分割元のerror docと通常のerror docが混在しても、分割元はskippedに数えられ、通常docはrequeuedされる(分割元がバッチ枠・後続docの処理を妨げない)', async () => {
+    const staleMs = Date.now() - DRIVE_EXPORT_ERROR_RETRY_THRESHOLD_MS - BUFFER_MS;
+    const splitId = await seedDocument({
+      status: 'split',
+      driveExportStatus: 'error',
+      updatedAt: admin.firestore.Timestamp.fromMillis(staleMs),
+    });
+    const normalId = await seedDocument({
+      driveExportStatus: 'error',
+      updatedAt: admin.firestore.Timestamp.fromMillis(staleMs),
+    });
+    const { drive } = makeFakeDrive({ createdIds: ['folder-office', 'exported-file-id'] });
+
+    const result = await sweepStuckDriveExports(db, {
+      drive,
+      downloadFile: async () => Buffer.from('x'),
+    });
+
+    expect(result).to.deep.equal({ requeued: 1, failed: 0, skipped: 1 });
+    expect((await getDoc(normalId)).driveExportStatus).to.equal('exported');
+    expect((await getDoc(splitId)).driveExportStatus).to.equal('error');
+  });
+
   it('settings/features.driveExportAllowlistが設定されていても、対象外docIdのerror状態docは通常通り再エンキューされる(sweepはallowlist非対象という設計、Phase D/E再設計 Codex Finding1対応)', async () => {
     const docId = await seedDocument({
       driveExportStatus: 'error',

@@ -695,9 +695,13 @@ export function DocumentsPage() {
       // 利用者のフォルダへ保存されうる)。選択後に分割された書類も一覧の最新状態で除く
       ids = actionableSelectedIds(selectedIds, documentsData?.pages.flatMap(page => page.documents) ?? [])
       if (ids.length === 0) {
-        toast.error('分割済みの書類は確認済みにできません')
+        toast.error('分割済み・一覧にない書類は確認済みにできません')
         setIsBulkOperating(false)
         return
+      }
+      // 一部だけ除外された場合も、選択した件数との差が分かるように伝える
+      if (ids.length < selectedIds.size) {
+        toast.info(`選択した${selectedIds.size}件のうち、分割済み・一覧にない${selectedIds.size - ids.length}件は対象外にしました`)
       }
       uid = user.uid
       const email = user.email || ''
@@ -952,6 +956,11 @@ export function DocumentsPage() {
         toast.error(`一括再処理が途中で失敗しました（${succeededCount}/${ids.length}件完了）`)
       } else {
         clearSelection()
+        if (succeededCount === 0) {
+          // 事前除外後に残った書類も、書き込み直前のサーバー状態で全件スキップされた場合
+          toast.warning(`再処理できる書類がありませんでした（分割済み・処理中のため${skippedCount}件をスキップ）`)
+          return
+        }
         toast.success(
           skippedCount > 0
             ? `${succeededCount}件を再処理キューに追加しました（分割済み・処理中のため${skippedCount}件はスキップ）`
@@ -974,8 +983,11 @@ export function DocumentsPage() {
     // 選択後に分割された書類も一覧の最新状態で除く
     const deletableIds = actionableSelectedIds(selectedIds, documentsData?.pages.flatMap(page => page.documents) ?? [])
     if (deletableIds.length === 0) {
-      toast.error('分割済みの書類は一括削除できません')
+      toast.error('分割済み・一覧にない書類は一括削除できません')
       return
+    }
+    if (deletableIds.length < selectedIds.size) {
+      toast.info(`選択した${selectedIds.size}件のうち、分割済み・一覧にない${selectedIds.size - deletableIds.length}件は対象外にしました`)
     }
     const deletingIds = new Set(deletableIds)
 
