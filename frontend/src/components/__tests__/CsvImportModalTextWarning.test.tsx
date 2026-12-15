@@ -37,7 +37,7 @@ describe('CsvImportModal 外字・置換文字の警告', () => {
   it('外字(私用領域)を含む行があると、警告を出し、取込のプレビューも続ける', async () => {
     renderModal()
     await uploadCsv('顧客名,フリガナ\n山田郎,ヤマダタロウ\n鈴木花子,スズキハナコ\n')
-    await waitFor(() => expect(screen.getByText('名前を正しく読み取れていない行があります')).toBeDefined())
+    await waitFor(() => expect(screen.getByText('文字を正しく読み取れていない行があります')).toBeDefined())
     expect(screen.getByText(/外字\(特殊な文字\)を含む行が1行あります/)).toBeDefined()
     expect(screen.queryByText(/「�」になっている/)).toBeNull()
     // 取込自体は止めない(2行ともプレビューに出る)
@@ -55,6 +55,6 @@ describe('CsvImportModal 外字・置換文字の警告', () => {
     renderModal()
     await uploadCsv('顧客名,フリガナ\n山田太郎,ヤマダタロウ\n')
     await waitFor(() => expect(screen.getByText(/山田太郎/)).toBeDefined())
-    expect(screen.queryByText('名前を正しく読み取れていない行があります')).toBeNull()
+    expect(screen.queryByText('文字を正しく読み取れていない行があります')).toBeNull()
   })
 })

@@ -23,10 +23,14 @@ export interface MergeOriginalNotationAliasInput {
 
 const stripSpaces = (s: string): string => s.replace(/\s+/g, '')
 
+// 画面側の正規化はNFKCを含むが、OCR照合側の名前の整え方にはNFKCが無い。NFKCで変わる表記(半角カナ・全角英数など)を
+// 別表記に足すと、OCR照合で新たな一致(98点)が生まれ割り当てが変わりうるため、足さない(旧字体など変換表だけの差に限る)
+const isSafeForOcrAlias = (raw: string): boolean => raw.normalize('NFKC') === raw
+
 export function mergeOriginalNotationAlias(input: MergeOriginalNotationAliasInput): string[] | undefined {
   const raw = input.rawName.trim()
   const csv = input.csvAliases && input.csvAliases.length > 0 ? input.csvAliases : undefined
-  const differs = raw !== '' && stripSpaces(raw) !== stripSpaces(input.normalizedName)
+  const differs = raw !== '' && isSafeForOcrAlias(raw) && stripSpaces(raw) !== stripSpaces(input.normalizedName)
   if (!differs) return csv
 
   const base = csv ?? input.existingAliases ?? []
@@ -44,7 +48,7 @@ export function isOriginalNotationMissing(input: {
   existingAliases?: string
 }): boolean {
   const raw = (input.rawName ?? '').trim()
-  if (raw === '' || stripSpaces(raw) === stripSpaces(input.normalizedName)) return false
+  if (raw === '' || !isSafeForOcrAlias(raw) || stripSpaces(raw) === stripSpaces(input.normalizedName)) return false
   const existing = (input.existingAliases ?? '')
     .split('|')
     .map(a => a.trim())

@@ -93,12 +93,14 @@ interface CsvImportModalProps {
 function isExactMatchData(
   type: ImportType,
   csvData: AnyCSVData,
-  existingData: AnyCSVData | null
+  existingData: AnyCSVData | null,
+  sameNameExistingCount = 1
 ): boolean {
   if (!existingData) return false
 
   // 利用者で、元の表記(旧字体など)がまだ別表記に無いときは、取込で別表記が増えるため「変更なし」にしない
-  if (type === 'customer') {
+  // (同名の既存が複数いる曖昧な行は、取込の既定が別人として追加になり重複登録を生むため、従来どおり変更なし扱いのままにする)
+  if (type === 'customer' && sameNameExistingCount <= 1) {
     const csv = csvData as { name?: string; originalName?: string }
     const existingAliases = (existingData as unknown as { aliases?: unknown }).aliases
     if (
@@ -396,7 +398,7 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
         }
 
         const nameMatchedRows: PreviewRow[] = checked.map(item => {
-          const exactMatch = item.isDuplicate && isExactMatchData(type, item.csvData, item.existingData)
+          const exactMatch = item.isDuplicate && isExactMatchData(type, item.csvData, item.existingData, item.sameNameExistingCount ?? 1)
           const duplicateAction: ImportAction = isAmbiguous(item) ? config.defaultAction : 'overwrite'
           return {
             csvData: item.csvData,
@@ -560,7 +562,7 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
           {textWarning && (
             <Alert className="border-amber-200 bg-amber-50" role="status">
               <AlertCircle className="h-4 w-4 text-amber-600" />
-              <AlertTitle>名前を正しく読み取れていない行があります</AlertTitle>
+              <AlertTitle>文字を正しく読み取れていない行があります</AlertTitle>
               <AlertDescription>
                 {textWarning.privateUseRows > 0 && (
                   <p>外字(特殊な文字)を含む行が{textWarning.privateUseRows}行あります。</p>
@@ -568,7 +570,7 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
                 {textWarning.replacementRows > 0 && (
                   <p>変換できずに「�」になっている文字を含む行が{textWarning.replacementRows}行あります。</p>
                 )}
-                <p>このまま取り込むと、書類の利用者の判定(OCR照合)で一致しない場合があります。CSVの元データを確認してください。</p>
+                <p>名前の列に含まれる場合、このまま取り込むと書類の判定(OCR照合)で一致しないことがあります。CSVの元データを確認してください。</p>
               </AlertDescription>
             </Alert>
           )}

@@ -72,3 +72,13 @@ describe('isOriginalNotationMissing', () => {
     expect(isOriginalNotationMissing({ rawName: '  ', normalizedName: '山田太郎' })).toBe(false)
   })
 })
+
+describe('OCR照合を変えない範囲だけ別表記に足す(NFKCで変わる表記は足さない)', () => {
+  it('半角カナの原表記は別表記に足さない', () => {
+    expect(mergeOriginalNotationAlias({ rawName: 'ﾔﾏﾀﾞ ﾊﾅ', normalizedName: 'ヤマダ ハナ' })).toBeUndefined()
+    expect(isOriginalNotationMissing({ rawName: 'ﾔﾏﾀﾞ ﾊﾅ', normalizedName: 'ヤマダ ハナ', existingAliases: '' })).toBe(false)
+  })
+  it('旧字体(NFKCで変わらない)は足す', () => {
+    expect(mergeOriginalNotationAlias({ rawName: '澤村惠', normalizedName: '沢村恵' })).toEqual(['澤村惠'])
+  })
+})
