@@ -7,10 +7,10 @@
  *
  * 取得するのは件数集計(count())と、索引文書の df フィールドだけ(fieldMask)。
  * 書類本体・postings(書類IDの一覧)・書類名・利用者名は取得も出力もしない。出力は件数と一般語のみ。
- * 書き込みは一切しない。ADC(gcloud auth application-default login)で動く。
+ * 書き込みは一切しない。
  *
- * 使用方法(決裁者が ! で実行):
- *   FIREBASE_PROJECT_ID=docsplit-kanameone npx ts-node scripts/preflight-search-counts.ts
+ * 使用方法: GitHub Actions「Run Operations Script」から実行する(ローカルADCでの実行はフックが止める)。
+ *   environment に dev または kanameone、script に preflight-search-counts を選ぶ。
  */
 
 import { initializeApp } from 'firebase-admin/app';
