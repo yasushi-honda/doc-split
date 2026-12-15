@@ -99,3 +99,4 @@ backups/
 
 # 非公開の業務検討資料（新規案件の見積・費用感・受注検討等、クライアント名を含みうる）
 private/
+scripts/.synth-*.ids
