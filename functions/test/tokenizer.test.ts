@@ -15,6 +15,8 @@ import {
   generateTokensHash,
   isExcludedToken,
   tokenizeQueryByWords,
+  normalizeForMatch,
+  tokenizeQueryWordsForMatch,
   FIELD_WEIGHTS,
 } from '../src/utils/tokenizer';
 import { extractDateFilters } from '../src/search/dateQuery';
@@ -407,5 +409,83 @@ describe('generateTokensHash', () => {
       { token: '山田', field: 'customer' as const, weight: 3 },
     ];
     expect(generateTokensHash(tokens1)).to.not.equal(generateTokensHash(tokens2));
+  });
+});
+
+describe('normalizeForMatch (完全一致優先の照合用正規化。長音・ハイフンは除去せず「ー」に統一する)', () => {
+  it('長音を残す: 「ピース」と「ピス」は別物のまま', () => {
+    expect(normalizeForMatch('ピース')).to.equal('ピース');
+    expect(normalizeForMatch('ピース')).to.not.equal(normalizeForMatch('ピス'));
+  });
+
+  it('半角カナ・全角英数をNFKCで揃える', () => {
+    expect(normalizeForMatch('ﾋﾟｰｽ')).to.equal('ピース');
+    expect(normalizeForMatch('ＰＩＥＣＥ１２')).to.equal('piece12');
+  });
+
+  it('ハイフン・ダッシュ・マイナス類を「ー」に統一する', () => {
+    for (const dash of ['-', '‐', '‑', '–', '—', '―', '−', '－', 'ｰ']) {
+      expect(normalizeForMatch(`ピ${dash}ス`), `U+${dash.codePointAt(0)!.toString(16)}`).to.equal('ピース');
+    }
+    expect(normalizeForMatch('1-2')).to.equal('1ー2');
+  });
+
+  it('空白・句読点・括弧を除去する(語の区切りは別処理で行う)', () => {
+    expect(normalizeForMatch('北名古屋 クリニック')).to.equal('北名古屋クリニック');
+    expect(normalizeForMatch('北名古屋　クリニック')).to.equal('北名古屋クリニック');
+    expect(normalizeForMatch('（医）正翔会・クリニック。')).to.equal('医正翔会クリニック');
+  });
+
+  it('大文字小文字を区別しない', () => {
+    expect(normalizeForMatch('ABC')).to.equal('abc');
+  });
+
+  it('空文字・空白のみ・null相当は空文字', () => {
+    expect(normalizeForMatch('')).to.equal('');
+    expect(normalizeForMatch('   ')).to.equal('');
+    expect(normalizeForMatch(undefined as unknown as string)).to.equal('');
+  });
+});
+
+describe('tokenizeQueryWordsForMatch (候補取得用トークンと照合用文字列を語ごとに対で返す)', () => {
+  it('語ごとに、既存の候補取得トークンと、長音を残した照合用文字列を返す', () => {
+    const words = tokenizeQueryWordsForMatch('ピース');
+    expect(words).to.deep.equal([{ tokens: ['ピス'], matchText: 'ピース' }]);
+  });
+
+  it('候補取得トークンが空になる語(1文字語)も、照合用の語としては残す(「ピース 東」の東)', () => {
+    const words = tokenizeQueryWordsForMatch('ピース 東');
+    expect(words).to.have.length(2);
+    expect(words[0]).to.deep.equal({ tokens: ['ピス'], matchText: 'ピース' });
+    expect(words[1]).to.deep.equal({ tokens: [], matchText: '東' });
+  });
+
+  it('除外トークン(数字のみ2文字以下など)の語も、照合用の語としては残す', () => {
+    const words = tokenizeQueryWordsForMatch('田中 1-2');
+    expect(words.map((w) => w.matchText)).to.deep.equal(['田中', '1ー2']);
+    expect(words[1]!.tokens).to.deep.equal([]);
+  });
+
+  it('全角空白・句読点・括弧で語を分ける', () => {
+    const words = tokenizeQueryWordsForMatch('正翔会　クリニック、北名古屋');
+    expect(words.map((w) => w.matchText)).to.deep.equal(['正翔会', 'クリニック', '北名古屋']);
+  });
+
+  it('長音・ハイフンだけの語は照合用の語にしない(語が空になる)', () => {
+    expect(tokenizeQueryWordsForMatch('ピース -')).to.have.length(1);
+    expect(tokenizeQueryWordsForMatch('ー')).to.deep.equal([]);
+    expect(tokenizeQueryWordsForMatch('')).to.deep.equal([]);
+  });
+
+  it('候補取得トークンは tokenizeQueryByWords と一致する(既存出力は不変。tokenizeQueryByWords はこの関数の薄いラッパー)', () => {
+    for (const q of ['ピース', '正翔会クリニック', '北名古屋クリニック', 'ニック', 'pdf', '田中 20', '20', 'ピース 東', '１２３ ＡＢＣ', '田中　太郎']) {
+      const viaWrapper = tokenizeQueryByWords(q);
+      const viaMatch = tokenizeQueryWordsForMatch(q).map((w) => w.tokens).filter((t) => t.length > 0);
+      expect(viaMatch, q).to.deep.equal(viaWrapper);
+    }
+  });
+
+  it('pdf は既存どおりキーワードでは除外され、bigram(pd, df)だけが候補トークンになる', () => {
+    expect(tokenizeQueryByWords('pdf')).to.deep.equal([['pd', 'df']]);
   });
 });

@@ -41,6 +41,8 @@ function setupMockedSearch(overrides: Partial<MockedHookReturn>): void {
     hasMore: false,
     truncated: false,
     actualMatchedCount: 0,
+    matchMode: undefined,
+    scanComplete: true,
     isLoading: false,
     isError: false,
     error: null,
@@ -190,5 +192,68 @@ describe('SearchBar — 保存値「不明顧客」の候補表示', () => {
     setupMockedSearch({ results: [resultWith('')] })
     renderAndOpen()
     expect(screen.getByText('不明利用者')).toBeDefined()
+  })
+})
+
+describe('SearchBar — 完全一致優先のお知らせ (かなめ様の相談①②)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  const FUZZY_COMPLETE = '検索結果の中に完全に一致する書類がないため、近い候補を表示しています'
+  const FUZZY_PARTIAL = '候補が多く、一部のみ確認しました。近い候補を表示しています'
+  const EXACT_PARTIAL = '候補が多く、一部のみ確認した結果です'
+
+  it('旧サーバー(matchMode なし)では、お知らせを出さない', () => {
+    setupMockedSearch({ matchMode: undefined, scanComplete: true })
+    renderAndOpen()
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it('完全一致で全件確認済みでは、お知らせを出さない', () => {
+    setupMockedSearch({ matchMode: 'exact', scanComplete: true })
+    renderAndOpen()
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it('完全一致だが一部のみ確認(候補が多い)のときは、その旨を出す', () => {
+    setupMockedSearch({ matchMode: 'exact', scanComplete: false })
+    renderAndOpen()
+    expect(screen.getByRole('status').textContent).toContain(EXACT_PARTIAL)
+  })
+
+  it('緩い一致(fuzzy)で全件確認済み: 「検索結果の中に」完全一致が無いと伝える(書類全体で0件とは断定しない)', () => {
+    setupMockedSearch({ matchMode: 'fuzzy', scanComplete: true })
+    renderAndOpen()
+    expect(screen.getByRole('status').textContent).toContain(FUZZY_COMPLETE)
+  })
+
+  it('緩い一致(fuzzy)で一部のみ確認: 「完全一致なし」とは言わず、一部のみ確認と伝える', () => {
+    setupMockedSearch({ matchMode: 'fuzzy', scanComplete: false })
+    renderAndOpen()
+    const text = screen.getByRole('status').textContent ?? ''
+    expect(text).toContain(FUZZY_PARTIAL)
+    expect(text).not.toContain('完全に一致する書類がない')
+  })
+
+  it('表示する書類が0件のときは「近い候補を表示しています」を出さない。一部のみ確認なら、その旨を添える', () => {
+    setupMockedSearch({ results: [], total: 0, matchMode: 'fuzzy', scanComplete: true })
+    renderAndOpen()
+    expect(screen.queryByText(FUZZY_COMPLETE)).toBeNull()
+    expect(screen.getByText('該当する書類が見つかりません')).toBeDefined()
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it('表示する書類が0件で、候補が多く一部のみ確認のときは、「見つかりません」を断定せず確認範囲を伝える', () => {
+    setupMockedSearch({ results: [], total: 0, matchMode: 'exact', scanComplete: false })
+    renderAndOpen()
+    expect(screen.getByText('該当する書類が見つかりません')).toBeDefined()
+    expect(screen.getByRole('status').textContent).toContain('候補が多く、一部のみ確認しました')
+  })
+
+  it('読み込み中は出さない', () => {
+    setupMockedSearch({ isLoading: true, matchMode: 'fuzzy', scanComplete: false })
+    renderAndOpen()
+    expect(screen.queryByRole('status')).toBeNull()
   })
 })

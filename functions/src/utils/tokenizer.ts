@@ -329,45 +329,81 @@ export function tokenizeQuery(query: string): string[] {
 }
 
 /**
+ * 完全一致優先の照合用に、テキストを正規化する。
+ *
+ * `normalizeForSearch` は長音(ー)とハイフン類を**除去**するため、「ピース」と「ピス」が同じに
+ * なってしまう(索引・候補取得にはそれで良いが、完全一致の判定には使えない)。ここでは
+ * 長音・ハイフン・ダッシュ・マイナス類を「ー」に**統一して残し**、空白・句読点・括弧だけを除く。
+ * NFKC で半角カナ・全角英数・互換文字も揃える。
+ */
+export function normalizeForMatch(text: string): string {
+  if (!text) return '';
+  return text
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[-\u2010-\u2015\u2212\u30fc\uff0d\uff70]/g, 'ー')
+    .replace(/[\s・.。、,，()[\]「」『』【】]/g, '');
+}
+
+/** 検索クエリの1語分: 候補取得用トークンと、完全一致の照合用文字列 */
+export interface QueryWordForMatch {
+  /** 候補取得(索引引き)に使うトークン。1文字語・除外トークンのみの語では空になる */
+  tokens: string[];
+  /** 照合用に正規化した語(長音を残す) */
+  matchText: string;
+}
+
+/**
+ * 検索クエリを語ごとに分け、候補取得用トークンと照合用文字列を**対で**返す。
+ *
+ * 語の分け方は `normalizeForSearch` と同じ(全角半角変換のあと、空白・句読点・括弧で分割。長音・ハイフンは
+ * 分割に影響しない)。候補取得と照合で語数・対応がずれないよう、同じ分割から両方を作る。
+ * トークンが空になる語(1文字語・日付形の除外トークンのみ)も、照合用の語としては残す
+ * (落とすと「ピース 東」の東を無視して「ピース西」が完全一致になってしまう)。
+ * 長音・ハイフンだけの語など、正規化すると空になる語は除く。
+ */
+export function tokenizeQueryWordsForMatch(query: string): QueryWordForMatch[] {
+  if (!query) return [];
+
+  // 語の分割のみ。normalizeForSearch は長音・ハイフンを除去するだけで空白は増減させないため、
+  // 同じ文字種の区切りで分ければ tokenizeQueryByWords の語と一致する
+  const segments = convertFullWidthToHalfWidth(query)
+    .replace(/[\s\u3000]+/g, ' ')
+    .replace(/[・．.。、，,]/g, ' ')
+    .replace(/[「」『』【】（）()[\]]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length > 0);
+
+  const result: QueryWordForMatch[] = [];
+  for (const segment of segments) {
+    const normalized = normalizeForSearch(segment);
+    if (!normalized) continue; // 長音・ハイフンだけの語
+
+    const wordTokens: string[] = [];
+    // 単語自体（2文字以上）
+    if (normalized.length >= MIN_TOKEN_LENGTH && !STOP_WORDS.has(normalized)) {
+      wordTokens.push(normalized);
+    }
+    // bi-gramトークン
+    wordTokens.push(...generateBigrams(normalized));
+    // 日付語は search/dateQuery.ts が fileDate の範囲で処理する。索引に無い除外トークンは引かない
+    const tokens = [...new Set(wordTokens)].filter((t) => !isExcludedToken(t));
+
+    result.push({ tokens, matchText: normalizeForMatch(segment) });
+  }
+  return result.filter((w) => w.matchText.length > 0);
+}
+
+/**
  * 検索クエリを単語ごとにトークン化（AND検索用）
  *
  * @param query 検索クエリ
  * @returns 単語ごとのトークン配列（外側配列=単語、内側配列=その単語のトークン）
  */
 export function tokenizeQueryByWords(query: string): string[][] {
-  if (!query) return [];
-
-  const normalized = normalizeForSearch(query);
-  if (!normalized) return [];
-
-  // スペースで分割して単語を取得
-  const words = normalized.split(/\s+/).filter(w => w.length > 0);
-  if (words.length === 0) return [];
-
-  const result: string[][] = [];
-
-  for (const word of words) {
-    const wordTokens: string[] = [];
-
-    // 単語自体（2文字以上）
-    if (word.length >= MIN_TOKEN_LENGTH && !STOP_WORDS.has(word)) {
-      wordTokens.push(word);
-    }
-
-    // bi-gramトークン
-    const bigrams = generateBigrams(word);
-    wordTokens.push(...bigrams);
-
-    // 日付語は search/dateQuery.ts が fileDate の範囲で処理する。索引に無い除外トークンは
-    // 引かない (全トークンが除外される語は AND から外れる)
-    // 重複除去
-    const uniqueTokens = [...new Set(wordTokens)].filter(t => !isExcludedToken(t));
-    if (uniqueTokens.length > 0) {
-      result.push(uniqueTokens);
-    }
-  }
-
-  return result;
+  return tokenizeQueryWordsForMatch(query)
+    .map((w) => w.tokens)
+    .filter((tokens) => tokens.length > 0);
 }
 
 /**
