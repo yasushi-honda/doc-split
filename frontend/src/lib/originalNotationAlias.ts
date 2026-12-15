@@ -32,3 +32,22 @@ export function mergeOriginalNotationAlias(input: MergeOriginalNotationAliasInpu
   const base = csv ?? input.existingAliases ?? []
   return base.includes(raw) ? [...base] : [...base, raw]
 }
+
+/**
+ * 元の表記を、既存の別表記にまだ足していないか(=取込で別表記が増える行か)。
+ * 名前が既存と完全一致する行でも、これが true なら「変更なし」として飛ばさず、取込の対象に残す。
+ * existingAliases は '|' 区切りの文字列(取込画面の既存データ側の形)。
+ */
+export function isOriginalNotationMissing(input: {
+  rawName?: string
+  normalizedName: string
+  existingAliases?: string
+}): boolean {
+  const raw = (input.rawName ?? '').trim()
+  if (raw === '' || stripSpaces(raw) === stripSpaces(input.normalizedName)) return false
+  const existing = (input.existingAliases ?? '')
+    .split('|')
+    .map(a => a.trim())
+    .filter(a => a !== '')
+  return !existing.includes(raw)
+}

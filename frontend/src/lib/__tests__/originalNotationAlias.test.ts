@@ -6,7 +6,7 @@
  */
 
 import { describe, it, expect } from 'vitest'
-import { mergeOriginalNotationAlias } from '../originalNotationAlias'
+import { mergeOriginalNotationAlias, isOriginalNotationMissing } from '../originalNotationAlias'
 
 describe('mergeOriginalNotationAlias', () => {
   it('旧字体の名前は、新字体で保存される代わりに、元の表記が別表記に追加される', () => {
@@ -55,5 +55,20 @@ describe('mergeOriginalNotationAlias', () => {
 
   it('空の原表記は追加しない', () => {
     expect(mergeOriginalNotationAlias({ rawName: '   ', normalizedName: '' })).toBeUndefined()
+  })
+})
+
+describe('isOriginalNotationMissing', () => {
+  it('元の表記が別表記に無ければ true', () => {
+    expect(isOriginalNotationMissing({ rawName: '澤村惠', normalizedName: '沢村恵', existingAliases: '' })).toBe(true)
+  })
+  it('既に別表記にあれば false(空白ゆれ含む)', () => {
+    expect(isOriginalNotationMissing({ rawName: '澤村惠', normalizedName: '沢村恵', existingAliases: '旧姓|澤村惠' })).toBe(false)
+    expect(isOriginalNotationMissing({ rawName: '澤村惠', normalizedName: '沢村恵', existingAliases: ' 澤村惠 ' })).toBe(false)
+  })
+  it('名前が同じ(空白の違いだけ)・原表記なしは false', () => {
+    expect(isOriginalNotationMissing({ rawName: '山田 太郎', normalizedName: '山田太郎' })).toBe(false)
+    expect(isOriginalNotationMissing({ normalizedName: '山田太郎' })).toBe(false)
+    expect(isOriginalNotationMissing({ rawName: '  ', normalizedName: '山田太郎' })).toBe(false)
   })
 })

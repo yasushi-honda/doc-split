@@ -1414,7 +1414,8 @@ async function bulkImportCustomersWithActions(
         rawName: normalizeName(originalName) === normalizedName ? originalName : '',
         normalizedName,
         csvAliases: parseSeparatedListForImport(item.data.aliases, '|'),
-        existingAliases: item.existingId ? existingAliasesById.get(item.existingId) : undefined,
+        existingAliases:
+          item.action === 'overwrite' && item.existingId ? existingAliasesById.get(item.existingId) : undefined,
       })
       if (aliases) {
         baseData.aliases = aliases

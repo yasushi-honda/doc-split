@@ -111,35 +111,53 @@ describe('decodeCSVBuffer(文字コードの自動判定。かなめ様の相談
   const sjis = (bytes: number[]) => new Uint8Array(bytes).buffer as ArrayBuffer
 
   it('通常のUTF-8(日本語あり)はUTF-8として読む', () => {
-    expect(decodeCSVBuffer(utf8('氏名,フリガナ\n山田太郎,ヤマダタロウ\n'), 'a.csv')).toContain('山田太郎')
+    expect(decodeCSVBuffer(utf8('氏名,フリガナ\n山田太郎,ヤマダタロウ\n'))).toContain('山田太郎')
   })
 
   it('UTF-8として正しく読めるCSVは、置換文字(U+FFFD)を含んでいても、Shift_JISで読み直さない(全行が化けない)', () => {
-    const text = decodeCSVBuffer(utf8('氏名,フリガナ\n山田\uFFFD郎,ヤマダタロウ\n鈴木花子,スズキハナコ\n'), 'a.csv')
+    const text = decodeCSVBuffer(utf8('氏名,フリガナ\n山田\uFFFD郎,ヤマダタロウ\n鈴木花子,スズキハナコ\n'))
     expect(text).toContain('鈴木花子')
     expect(text).toContain('山田\uFFFD郎')
   })
 
   it('日本語が補助漢字(U+20BB7)だけで列名がASCIIのUTF-8でも、UTF-8のまま読む', () => {
-    expect(decodeCSVBuffer(utf8('name\n\u{20BB7}\n'), 'a.csv')).toContain('\u{20BB7}')
+    expect(decodeCSVBuffer(utf8('name\n\u{20BB7}\n'))).toContain('\u{20BB7}')
   })
 
   it('外字(私用領域 U+E000)を含むUTF-8は、そのまま読む(変換しない)', () => {
-    expect(decodeCSVBuffer(utf8('氏名\n山田\uE000郎\n'), 'a.csv')).toContain('山田\uE000郎')
+    expect(decodeCSVBuffer(utf8('氏名\n山田\uE000郎\n'))).toContain('山田\uE000郎')
   })
 
   it('UTF-8として不正なバイト列(Shift_JIS)は、Shift_JISとして読む', () => {
     // 「氏名\nテスト」= 8E 81 96 BC 0A 83 65 83 58 83 67
-    const text = decodeCSVBuffer(sjis([0x8e, 0x81, 0x96, 0xbc, 0x0a, 0x83, 0x65, 0x83, 0x58, 0x83, 0x67]), 'a.csv')
+    const text = decodeCSVBuffer(sjis([0x8e, 0x81, 0x96, 0xbc, 0x0a, 0x83, 0x65, 0x83, 0x58, 0x83, 0x67]))
     expect(text).toBe('氏名\nテスト')
   })
 
+  it('UTF-16LE(BOM付き)は、Shift_JISで化けずに読む', () => {
+    // BOM + 「氏」(U+6C0F) + LF
+    expect(decodeCSVBuffer(new Uint8Array([0xff, 0xfe, 0x0f, 0x6c, 0x0a, 0x00]).buffer as ArrayBuffer)).toBe('氏\n')
+  })
+
+  it('UTF-16BE(BOM付き)も読む', () => {
+    expect(decodeCSVBuffer(new Uint8Array([0xfe, 0xff, 0x6c, 0x0f, 0x00, 0x0a]).buffer as ArrayBuffer)).toBe('氏\n')
+  })
+
+  it('UTF-8のBOM付きでも読める', () => {
+    expect(decodeCSVBuffer(new Uint8Array([0xef, 0xbb, 0xbf, 0x61, 0x0a]).buffer as ArrayBuffer)).toContain('a')
+  })
+
+  it('Shift_JISの外字(F0 40)は私用領域に読まれ、警告の対象(analyzeCSVText)になる', () => {
+    const text = decodeCSVBuffer(sjis([0x61, 0x0a, 0xf0, 0x40, 0x0a]))
+    expect(analyzeCSVText(text).privateUseRows).toBe(1)
+  })
+
   it('ASCIIだけのCSVはそのまま読む', () => {
-    expect(decodeCSVBuffer(utf8('id,name\n1,abc\n'), 'a.csv')).toBe('id,name\n1,abc\n')
+    expect(decodeCSVBuffer(utf8('id,name\n1,abc\n'))).toBe('id,name\n1,abc\n')
   })
 
   it('空のバッファは空文字を返す', () => {
-    expect(decodeCSVBuffer(new ArrayBuffer(0), 'a.csv')).toBe('')
+    expect(decodeCSVBuffer(new ArrayBuffer(0))).toBe('')
   })
 })
 

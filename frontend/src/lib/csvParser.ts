@@ -112,11 +112,16 @@ function parseCSVRecords(content: string): string[][] {
  * UTF-8として不正なバイト列(Shift_JIS)だけ、Shift_JISで復号する。
  * 置換文字・外字の混入は、復号後の文字列を analyzeCSVText で検知して利用者に知らせる。
  */
-export function decodeCSVBuffer(buffer: ArrayBuffer, fileName = ''): string {
-  void fileName
+export function decodeCSVBuffer(buffer: ArrayBuffer): string {
+  // UTF-16(BOM付き)は、UTF-8としては不正なバイト列になりShift_JISで化けるため、先に判定する
+  const head = new Uint8Array(buffer, 0, Math.min(2, buffer.byteLength))
+  if (head.length === 2 && head[0] === 0xff && head[1] === 0xfe) return new TextDecoder('utf-16le').decode(buffer)
+  if (head.length === 2 && head[0] === 0xfe && head[1] === 0xff) return new TextDecoder('utf-16be').decode(buffer)
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(buffer)
-  } catch {
+  } catch (e) {
+    // fatal=true の不正バイトは TypeError。それ以外(想定外の失敗)はShift_JISへ黙って逃がさない
+    if (!(e instanceof TypeError)) throw e
     return new TextDecoder('shift_jis').decode(buffer)
   }
 }
@@ -125,7 +130,7 @@ export function decodeCSVBuffer(buffer: ArrayBuffer, fileName = ''): string {
  * ファイルからCSVを読み込む（Shift_JIS/UTF-8自動判定）
  */
 export async function readCSVFile(file: File): Promise<string> {
-  return decodeCSVBuffer(await file.arrayBuffer(), file.name)
+  return decodeCSVBuffer(await file.arrayBuffer())
 }
 
 export interface CSVTextAnalysis {

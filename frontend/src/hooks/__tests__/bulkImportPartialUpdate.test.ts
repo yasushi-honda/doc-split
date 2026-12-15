@@ -182,6 +182,28 @@ describe('一括インポート(上書き)の部分更新', () => {
       expect('isDuplicate' in data).toBe(false)
     })
 
+    it('add では、照合された既存利用者(existingId付き)の別表記を引き継がない(別人として追加する場合)', async () => {
+      mockGetDocs.mockResolvedValue({
+        docs: [{ id: 'cust-1', data: () => ({ name: '山田太郎', aliases: ['他人の別表記'] }) }],
+      })
+      const { useBulkImportCustomersWithActions } = await import('../useMasters')
+      const { renderHook, act } = await import('@testing-library/react')
+      const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query')
+      const React = await import('react')
+      const wrapper = ({ children }: { children: React.ReactNode }) =>
+        React.createElement(QueryClientProvider, { client: new QueryClient() }, children)
+
+      const { result } = renderHook(() => useBulkImportCustomersWithActions(), { wrapper })
+      await act(async () => {
+        await result.current.mutateAsync([
+          { data: { name: '澤村惠', furigana: 'サワムラメグミ' }, existingId: 'cust-1', action: 'add' },
+        ])
+      })
+
+      const [, data] = mockSetDoc.mock.calls[0] as [unknown, Record<string, unknown>]
+      expect(data.aliases).toEqual(['澤村惠'])
+    })
+
     it('元の名前(originalName)が渡されたとき、正規化後の保存名と一致するなら別表記に残す(取込画面の実際の経路)', async () => {
       const { useBulkImportCustomersWithActions } = await import('../useMasters')
       const { renderHook, act } = await import('@testing-library/react')

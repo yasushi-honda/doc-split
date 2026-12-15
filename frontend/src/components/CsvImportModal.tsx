@@ -54,6 +54,7 @@ import {
   type BulkImportResultDetailed,
 } from '@/hooks/useMasters'
 import { normalizeName } from '@/lib/textNormalizer'
+import { isOriginalNotationMissing } from '@/lib/originalNotationAlias'
 import { matchRowsById, type CsvRowWithId, type ExistingRecordWithId } from '@/lib/csvImportMatching'
 
 type ImportType = 'customer' | 'office' | 'caremanager' | 'documenttype'
@@ -95,6 +96,23 @@ function isExactMatchData(
   existingData: AnyCSVData | null
 ): boolean {
   if (!existingData) return false
+
+  // 利用者で、元の表記(旧字体など)がまだ別表記に無いときは、取込で別表記が増えるため「変更なし」にしない
+  if (type === 'customer') {
+    const csv = csvData as { name?: string; originalName?: string }
+    const existingAliases = (existingData as unknown as { aliases?: unknown }).aliases
+    if (
+      csv.originalName &&
+      normalizeName(csv.originalName) === (csv.name ?? '') &&
+      isOriginalNotationMissing({
+        rawName: csv.originalName,
+        normalizedName: csv.name ?? '',
+        existingAliases: Array.isArray(existingAliases) ? existingAliases.join('|') : String(existingAliases ?? ''),
+      })
+    ) {
+      return false
+    }
+  }
 
   const config = TYPE_CONFIG[type]
   return config.columns.every(col => {
