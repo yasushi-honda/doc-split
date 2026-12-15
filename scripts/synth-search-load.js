@@ -11,6 +11,11 @@
  * 書類IDは `synth-<runId>-<連番>`。すべてに `synthRunId` を付ける。
  * 投入する書類は status='processed'・verified=false(Drive出力を起動しない)・OCR対象外。
  * 索引は本番と同じ onDocumentWriteSearchIndex トリガーが作る。
+ *
+ * 注意: `create` の完了や `count` の件数は、検索索引の完成を意味しない(索引は非同期で、同じ語を数千件が
+ * 共有すると索引トリガーがメモリ不足になり、一部しか載らないことがある)。測定の前に、検索で実際に
+ * 返る件数を確認すること。
+ * 書類種別は合成専用(既存の書類種別グループの最新日時・最新書類を書き換えないため)。
  */
 
 const fs = require('fs');
@@ -59,6 +64,9 @@ async function create() {
   if (existing.length > 0) throw new Error(`runId=${runId} の書類が既に ${existing.length} 件あります`);
 
   console.log(`[create] project=${PROJECT_ID} runId=${runId} 件数=${total}`);
+  // 最初の書き込みの前に、作成予定のIDを記録する(途中で止まっても delete で回収できるようにする)
+  const planned = Array.from({ length: total }, (_, i) => `${prefix}${String(i).padStart(5, '0')}`);
+  fs.writeFileSync(idsFile, planned.join('\n') + '\n');
   const ids = [];
   const now = Timestamp.now();
   let batch = db.batch();
@@ -76,7 +84,7 @@ async function create() {
       officeName: `${area}クリニック`,
       officeConfirmed: true,
       careManager: '合成ケアマネ',
-      documentType: i % 2 === 0 ? '請求書' : 'ケアプラン',
+      documentType: i % 2 === 0 ? '合成書類種別A' : '合成書類種別B',
       totalPages: 1,
       status: 'processed',
       verified: false,
@@ -95,7 +103,6 @@ async function create() {
     }
   }
   if (inBatch > 0) await batch.commit();
-  fs.writeFileSync(idsFile, ids.join('\n') + '\n');
   console.log(`[create] 完了 ${ids.length} 件。ID一覧: ${idsFile}`);
 }
 
@@ -103,11 +110,12 @@ async function del() {
   if (!fs.existsSync(idsFile)) throw new Error(`ID一覧がありません: ${idsFile}`);
   const recorded = fs.readFileSync(idsFile, 'utf8').split('\n').filter(Boolean);
   const found = await countByPrefix();
-  const foundIds = found.map((d) => d.id).sort();
-  const recordedSorted = [...recorded].sort();
-  // 件数アサーション: 抽出結果と作成IDの記録が完全に一致したときだけ削除
-  if (foundIds.length !== recordedSorted.length || foundIds.some((id, i) => id !== recordedSorted[i])) {
-    throw new Error(`抽出結果(${foundIds.length}件)と記録(${recordedSorted.length}件)が一致しないため削除を止めます`);
+  // 件数アサーション: 抽出結果は、すべて作成IDの記録に含まれていなければならない
+  // (途中で止まった create / delete のため、記録にあって実在しないIDは許容する。記録にない実在書類があれば止める)
+  const recordedSet = new Set(recorded);
+  const unrecorded = found.filter((d) => !recordedSet.has(d.id));
+  if (unrecorded.length > 0) {
+    throw new Error(`記録にない書類が ${unrecorded.length} 件あるため削除を止めます`);
   }
   if (found.some((d) => d.data().synthRunId !== runId || !d.id.startsWith(prefix))) {
     throw new Error('synthRunId / 接頭辞が一致しない書類があるため削除を止めます');
