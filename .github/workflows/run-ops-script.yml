@@ -199,6 +199,7 @@ on:
           - audit-drive-folder-space-variants
           - drive-export-status-report
           - drive-export-status-report --breakdown
+          - preflight-search-counts
           - audit-fax-duplication-inventory
           - audit-fax-duplication-inventory --full-scan
           - audit-fax-duplication-plan-logs --hours 168
@@ -1892,6 +1893,7 @@ jobs:
                [ "$SCRIPT_NAME" = "backfill-customer-id-link" ] || \
                [ "$SCRIPT_NAME" = "drive-export-status-report" ] || \
                [ "$SCRIPT_NAME" = "audit-fax-duplication-inventory" ] || \
+               [ "$SCRIPT_NAME" = "preflight-search-counts" ] || \
                [ "$SCRIPT_NAME" = "merge-notation-duplicate-masters" ]; then
             # Issue #432 PR-C 系 script は scripts/lib/* (TypeScript)、seed-dev-data (#528) は
             # shared/*.ts に依存するため ts-node 経由で実行。
