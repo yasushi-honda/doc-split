@@ -336,4 +336,15 @@ describe('checkOfficeDuplicatesWithDetails(件数・比較する項目・別表�
 
     expect(result?.existingData?.id).toBe('target')
   })
+
+  it('CSVに書かれていた名前(正規化前)が originalName として返る(照合は正規化後の名前で行う)', async () => {
+    mockGetDocs.mockResolvedValue(snapshotOf([{ id: 'x', data: { name: '沢村恵', furigana: 'さわむらめぐみ' } }]))
+    const { checkCustomerDuplicatesWithDetails } = await import('../useMasters')
+
+    const [result] = await checkCustomerDuplicatesWithDetails([{ name: '澤村惠', furigana: 'さわむらめぐみ' }])
+
+    expect(result?.csvData.name).toBe('沢村恵') // 照合・保存は新字体
+    expect(result?.csvData.originalName).toBe('澤村惠') // 元の表記は持ち回る
+    expect(result?.existingData?.id).toBe('x') // 旧字体の行も、新字体で保存済みの既存と照合できる
+  })
 })

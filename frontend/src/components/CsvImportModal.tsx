@@ -29,6 +29,8 @@ import { Checkbox } from '@/components/ui/checkbox'
 import {
   parseCSV,
   readCSVFile,
+  analyzeCSVText,
+  type CSVTextAnalysis,
   mapCustomerCSV,
   mapOfficeCSV,
   mapCareManagerCSV,
@@ -52,6 +54,7 @@ import {
   type BulkImportResultDetailed,
 } from '@/hooks/useMasters'
 import { normalizeName } from '@/lib/textNormalizer'
+import { isOriginalNotationMissing } from '@/lib/originalNotationAlias'
 import { matchRowsById, type CsvRowWithId, type ExistingRecordWithId } from '@/lib/csvImportMatching'
 
 type ImportType = 'customer' | 'office' | 'caremanager' | 'documenttype'
@@ -90,9 +93,28 @@ interface CsvImportModalProps {
 function isExactMatchData(
   type: ImportType,
   csvData: AnyCSVData,
-  existingData: AnyCSVData | null
+  existingData: AnyCSVData | null,
+  sameNameExistingCount = 1
 ): boolean {
   if (!existingData) return false
+
+  // 利用者で、元の表記(旧字体など)がまだ別表記に無いときは、取込で別表記が増えるため「変更なし」にしない
+  // (同名の既存が複数いる曖昧な行は、取込の既定が別人として追加になり重複登録を生むため、従来どおり変更なし扱いのままにする)
+  if (type === 'customer' && sameNameExistingCount <= 1) {
+    const csv = csvData as { name?: string; originalName?: string }
+    const existingAliases = (existingData as unknown as { aliases?: unknown }).aliases
+    if (
+      csv.originalName &&
+      normalizeName(csv.originalName) === (csv.name ?? '') &&
+      isOriginalNotationMissing({
+        rawName: csv.originalName,
+        normalizedName: csv.name ?? '',
+        existingAliases: Array.isArray(existingAliases) ? existingAliases.join('|') : String(existingAliases ?? ''),
+      })
+    ) {
+      return false
+    }
+  }
 
   const config = TYPE_CONFIG[type]
   return config.columns.every(col => {
@@ -157,6 +179,8 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
   const [fileName, setFileName] = useState<string | null>(null)
   const [previewData, setPreviewData] = useState<PreviewRow[]>([])
   const [error, setError] = useState<string | null>(null)
+  // 外字(私用領域)・置換文字を含む行がある場合の注意(名前が正しく読めていない可能性)
+  const [textWarning, setTextWarning] = useState<CSVTextAnalysis | null>(null)
   const [importing, setImporting] = useState(false)
   const [checkingDuplicates, setCheckingDuplicates] = useState(false)
   const [result, setResult] = useState<BulkImportResultDetailed | null>(null)
@@ -248,10 +272,13 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
 
     setError(null)
     setResult(null)
+    setTextWarning(null)
     setFileName(file.name)
 
     try {
       const content = await readCSVFile(file)
+      const analysis = analyzeCSVText(content)
+      if (analysis.privateUseRows > 0 || analysis.replacementRows > 0) setTextWarning(analysis)
       const rows = parseCSV(content)
 
       if (rows.length === 0) {
@@ -371,7 +398,7 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
         }
 
         const nameMatchedRows: PreviewRow[] = checked.map(item => {
-          const exactMatch = item.isDuplicate && isExactMatchData(type, item.csvData, item.existingData)
+          const exactMatch = item.isDuplicate && isExactMatchData(type, item.csvData, item.existingData, item.sameNameExistingCount ?? 1)
           const duplicateAction: ImportAction = isAmbiguous(item) ? config.defaultAction : 'overwrite'
           return {
             csvData: item.csvData,
@@ -457,6 +484,7 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
   const handleClose = () => {
     setFileName(null)
     setPreviewData([])
+    setTextWarning(null)
     setError(null)
     setResult(null)
     onClose()
@@ -528,6 +556,23 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
             <div className="text-sm text-gray-500">
               同名データをチェック中...
             </div>
+          )}
+
+          {/* 外字(私用領域)・置換文字の注意。取込自体は止めない(利用者が確認して判断する) */}
+          {textWarning && (
+            <Alert className="border-amber-200 bg-amber-50" role="status">
+              <AlertCircle className="h-4 w-4 text-amber-600" />
+              <AlertTitle>文字を正しく読み取れていない行があります</AlertTitle>
+              <AlertDescription>
+                {textWarning.privateUseRows > 0 && (
+                  <p>外字(特殊な文字)を含む行が{textWarning.privateUseRows}行あります。</p>
+                )}
+                {textWarning.replacementRows > 0 && (
+                  <p>変換できずに「�」になっている文字を含む行が{textWarning.replacementRows}行あります。</p>
+                )}
+                <p>名前の列に含まれる場合、このまま取り込むと書類の判定(OCR照合)で一致しないことがあります。CSVの元データを確認してください。</p>
+              </AlertDescription>
+            </Alert>
           )}
 
           {/* エラー表示 */}
