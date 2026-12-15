@@ -329,7 +329,6 @@ export async function scanForExactMatches(
   for (let start = 0; start < targets.length; start += MATCH_FETCH_CHUNK) {
     const chunk = targets.slice(start, start + MATCH_FETCH_CHUNK);
     const refs = chunk.map((c) => db.collection('documents').doc(c.docId));
-    // eslint-disable-next-line no-await-in-loop
     const snapshots = await db.getAll(...refs, { fieldMask: [...MATCH_FETCH_FIELDS] });
     for (let i = 0; i < chunk.length; i++) {
       const snapshot = snapshots[i]!;
