@@ -18,6 +18,26 @@ import { useDebouncedSearch, type SearchResultDocument } from '@/hooks/useSearch
 import { formatCustomerNameForDisplay } from '@/lib/documentUtils';
 import { CONSTANTS } from '@shared/types';
 
+/**
+ * 完全一致優先の結果についてのお知らせ文。
+ * - exact + 全件確認済み: なし
+ * - exact + 一部のみ確認: 一部のみ確認した結果
+ * - fuzzy: 「検索結果の中に」完全一致が無いと伝える(索引の範囲での確認なので、書類全体で0件とは断定しない)。
+ *   一部のみ確認のときは「完全一致なし」とは言わない
+ * - matchMode なし(旧サーバー): なし
+ */
+function getMatchNotice(matchMode: 'exact' | 'fuzzy' | undefined, scanComplete: boolean): string | null {
+  if (matchMode === 'exact') {
+    return scanComplete ? null : '候補が多く、一部のみ確認した結果です。検索語句を追加すると絞り込めます。';
+  }
+  if (matchMode === 'fuzzy') {
+    return scanComplete
+      ? '検索結果の中に完全に一致する書類がないため、近い候補を表示しています。'
+      : '候補が多く、一部のみ確認しました。近い候補を表示しています。';
+  }
+  return null;
+}
+
 interface SearchBarProps {
   onResultClick?: (documentId: string) => void;
 }
@@ -31,11 +51,16 @@ export function SearchBar({ onResultClick }: SearchBarProps) {
     hasMore,
     truncated,
     actualMatchedCount,
+    matchMode,
+    scanComplete,
     isLoading,
     isError,
     loadMore,
     reset,
   } = useDebouncedSearch(300);
+
+  // 完全一致優先の結果についてのお知らせ(書類が表示される場合)
+  const matchNotice = getMatchNotice(matchMode, scanComplete);
 
   const [isOpen, setIsOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -125,10 +150,15 @@ export function SearchBar({ onResultClick }: SearchBarProps) {
               </div>
             )}
 
-            {/* 結果なし */}
+            {/* 結果なし。候補が多く一部のみ確認した場合は、「見つかりません」を断定せず確認範囲を伝える */}
             {!isLoading && !isError && results.length === 0 && query.length >= 2 && (
               <div className="py-4 text-center text-sm text-muted-foreground">
                 該当する書類が見つかりません
+                {scanComplete === false && (
+                  <div role="status" className="mt-1 text-xs">
+                    候補が多く、一部のみ確認しました。検索語句を追加すると絞り込めます。
+                  </div>
+                )}
               </div>
             )}
 
@@ -147,6 +177,18 @@ export function SearchBar({ onResultClick }: SearchBarProps) {
                     className="mb-2 rounded border border-yellow-300 bg-yellow-50 px-2 py-1.5 text-xs text-yellow-900 dark:border-yellow-800 dark:bg-yellow-950 dark:text-yellow-200"
                   >
                     該当が多すぎるため上位 {total} 件のみ表示しています（{actualMatchedCount} 件中）。検索語句を追加すると絞り込めます。
+                  </div>
+                )}
+                {/*
+                 * 完全一致優先 (matchMode は contract=2 のときだけ付く)。完全一致が無く従来の緩い一致を
+                 * 返したとき・候補が多く一部のみ確認したときに伝える。
+                 */}
+                {matchNotice && (
+                  <div
+                    role="status"
+                    className="mb-2 rounded border border-yellow-300 bg-yellow-50 px-2 py-1.5 text-xs text-yellow-900 dark:border-yellow-800 dark:bg-yellow-950 dark:text-yellow-200"
+                  >
+                    {matchNotice}
                   </div>
                 )}
                 <div className="mb-2 px-2 text-xs text-muted-foreground">

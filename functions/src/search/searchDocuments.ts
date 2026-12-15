@@ -10,7 +10,8 @@
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { getFirestore, Timestamp, FieldValue } from 'firebase-admin/firestore';
 import {
-  tokenizeQueryByWords,
+  tokenizeQueryWordsForMatch,
+  normalizeForMatch,
   generateTokenId,
   FIELD_WEIGHTS,
   type TokenField,
@@ -33,7 +34,22 @@ interface SearchRequest {
   query: string;
   limit?: number;
   offset?: number;
+  /**
+   * 検索契約のバージョン。2 のとき、完全一致優先(語全体が含まれる書類を優先し、確認できた範囲に
+   * 1件も無いときだけ従来の緩い一致にフォールバック)・結果集合の識別子(resultSetId)を有効にする。
+   * 新しいフロントだけが付ける。未指定(旧クライアント・Functions先行配備中の旧タブ)は従来どおり。
+   */
+  contract?: number;
+  /**
+   * true のとき、サーバーのページ別キャッシュ(10分)を読まずに計算し直す(contract=2 のときだけ有効)。
+   * ページごとにキャッシュされた結果が別時点のもので resultSetId が食い違ったとき、フロントが
+   * 古いページを再利用せずに取り直すために使う。結果は通常どおりキャッシュに書き戻す。
+   */
+  noCache?: boolean;
 }
+
+/** 完全一致優先の検索契約のバージョン */
+const CONTRACT_EXACT_MATCH = 2;
 
 /** 検索結果 */
 interface SearchResult {
@@ -50,6 +66,24 @@ interface SearchResult {
    * FE で "上位 N 件のみ表示しています (実 M 件中)" バナー表示用 (follow-up PR で消費予定)。
    */
   actualMatchedCount?: number;
+  /**
+   * contract=2 のときだけ付く。返した結果の種類。
+   * - 'exact': 検索語の全ての語が、利用者名・事業所名・書類種別・ファイル名のいずれかに(長音・表記差を
+   *   揃えたうえで)含まれる書類だけ
+   * - 'fuzzy': 確認できた範囲に完全一致が無く、従来の緩い一致(2文字断片のどれかが当たる)を返した
+   */
+  matchMode?: 'exact' | 'fuzzy';
+  /**
+   * contract=2 のときだけ付く。候補を全件照合し切ったか。false は候補が多く、上限(MAX_MATCH_SCAN)までの
+   * 一部だけを確認した(画面で「一部のみ確認」と伝える)。
+   */
+  scanComplete?: boolean;
+  /**
+   * contract=2 のときだけ付く。この結果集合(絞り込み・並び順の確定後、ページ分割前のID列)を表す識別子。
+   * ページごとにキャッシュされた結果が別時点のものだと変わるため、フロントが2ページ目以降で
+   * 1ページ目と比べ、食い違ったら先頭から取り直す(offset の境界での重複・欠落を防ぐ)。
+   */
+  resultSetId?: string;
 }
 
 /** 検索結果ドキュメント */
@@ -98,8 +132,23 @@ const cache = new Map<string, CacheEntry>();
 // を撤去する。AC10 fixture (test/searchDocumentsIntegration.test.ts) は本定数に依存。
 const MAX_GETALL = 500;
 
-function getCacheKey(query: string, limit: number, offset: number): string {
-  return `${query}:${limit}:${offset}`;
+/**
+ * 完全一致優先(contract=2)で、候補のうち照合する書類の上限(件数基準。時間基準にしないのは、結果を決定的にして
+ * ページ間・インスタンス間で変わらないようにするため)。候補は「語の網羅率 → score → docId」の順に
+ * 並べてから先頭を取る。「ピース」のようにトークンを1つしか持たない語は網羅率で区別できないため、
+ * 従来の MAX_GETALL(500)より広げて拾う。値は仮置き(dev の合成データで応答時間・読み取り数を測って確定する)。
+ */
+const MAX_MATCH_SCAN = 3000;
+/** 照合のための取得を分ける単位(1チャンクのスナップショットは照合後に捨てる) */
+const MATCH_FETCH_CHUNK = 200;
+/** 照合に使うフィールドだけを取得する(ocrResult 等の大きいフィールドで 256MiB を圧迫しない) */
+const MATCH_FETCH_FIELDS = [
+  'customerName', 'officeName', 'documentType', 'fileName', 'status', 'isSplitSource', 'fileDate', 'processedAt',
+] as const;
+
+function getCacheKey(query: string, limit: number, offset: number, contract: number = 1): string {
+  // 契約バージョンをキーに含める: 新旧クライアントで結果が混ざらないようにする
+  return `${query}:${limit}:${offset}:c${contract}`;
 }
 
 function getFromCache(key: string): SearchResult | null {
@@ -244,6 +293,69 @@ async function searchByDateRange(range: DateRangeMs, limit: number, offset: numb
   };
 }
 
+/** 結果集合(絞り込み・並び順の確定後、ページ分割前のID列)を表す識別子 */
+function computeResultSetId(orderedDocIds: string[]): string {
+  return generateTokenId(orderedDocIds.join('|'));
+}
+
+/** 候補1件分(score は従来どおりの重み付き得点、coverage は当たったトークンの種類数) */
+export interface MatchCandidate {
+  docId: string;
+  score: number;
+  coverage: number;
+}
+
+/**
+ * 完全一致の照合: 候補を「語の網羅率 → score → docId」の順に並べ、上限(MAX_MATCH_SCAN)まで
+ * 必要なフィールドだけを分割取得して、全ての語が利用者名・事業所名・書類種別・ファイル名の
+ * いずれかに(長音・表記差を揃えたうえで)含まれる書類を集める。
+ *
+ * 並べ方の意図: 語全体を含む書類は、その語のトークン(単語・断片)をほぼ全て持つため網羅率が高く、
+ * 先頭に来る。score はトークン1つの語では IDF=0 で全件同点になり、完全一致と無関係なため使わない。
+ * 打ち切りは件数基準のみ(時間基準にしない)で、同じ入力なら同じ結果になる(ページ間で変わらない)。
+ */
+export async function scanForExactMatches(
+  candidates: MatchCandidate[],
+  matchTexts: string[],
+  dateRange: DateRangeMs | null,
+  maxScan: number = MAX_MATCH_SCAN // テストで上限を小さくするための引数。本番呼び出しは既定値
+): Promise<{ matches: SortableSearchDoc[]; scanComplete: boolean }> {
+  const ordered = [...candidates].sort(
+    (a, b) => b.coverage - a.coverage || b.score - a.score || (a.docId < b.docId ? -1 : a.docId > b.docId ? 1 : 0)
+  );
+  const targets = ordered.slice(0, maxScan);
+  const matches: SortableSearchDoc[] = [];
+
+  for (let start = 0; start < targets.length; start += MATCH_FETCH_CHUNK) {
+    const chunk = targets.slice(start, start + MATCH_FETCH_CHUNK);
+    const refs = chunk.map((c) => db.collection('documents').doc(c.docId));
+    const snapshots = await db.getAll(...refs, { fieldMask: [...MATCH_FETCH_FIELDS] });
+    for (let i = 0; i < chunk.length; i++) {
+      const snapshot = snapshots[i]!;
+      if (!snapshot.exists) continue; // 孤児(documents 側で削除済み)
+      const data = snapshot.data()!;
+      // 分割元(複数利用者が混在した複合PDF)は完全一致としても返さない
+      if (data.status === 'split' || data.isSplitSource === true) continue;
+      const fileDateMs = safeToMillis(data.fileDate, chunk[i]!.docId, 'fileDate');
+      if (dateRange && (fileDateMs === null || fileDateMs < dateRange.startMs || fileDateMs >= dateRange.endMs)) continue;
+
+      const fields = [data.customerName, data.officeName, data.documentType, data.fileName].map((v) =>
+        normalizeForMatch(typeof v === 'string' ? v : '')
+      );
+      if (!matchTexts.every((text) => fields.some((f) => f.includes(text)))) continue;
+
+      matches.push({
+        docId: chunk[i]!.docId,
+        score: chunk[i]!.score,
+        fileDateMs,
+        processedAtMs: safeToMillis(data.processedAt, chunk[i]!.docId, 'processedAt') ?? 0,
+        data,
+      });
+    }
+  }
+  return { matches, scanComplete: ordered.length <= maxScan };
+}
+
 /**
  * ドキュメント検索 Callable Function
  */
@@ -286,8 +398,9 @@ export const searchDocuments = onCall<SearchRequest>(
     }
 
     // キャッシュチェック
-    const cacheKey = getCacheKey(query, limit, offset);
-    const cached = getFromCache(cacheKey);
+    const useExactMatch = request.data.contract === CONTRACT_EXACT_MATCH;
+    const cacheKey = getCacheKey(query, limit, offset, useExactMatch ? CONTRACT_EXACT_MATCH : 1);
+    const cached = useExactMatch && request.data.noCache === true ? null : getFromCache(cacheKey);
     if (cached) {
       return cached;
     }
@@ -306,15 +419,25 @@ export const searchDocuments = onCall<SearchRequest>(
     const dateRange = dateFilters.dateRange;
 
     // クエリを単語ごとにトークン化（AND検索用）
-    const wordTokenGroups = tokenizeQueryByWords(dateFilters.remainingQuery);
+    // 候補取得用トークンと、完全一致の照合用文字列は、同じ分割から語ごとに対で作る
+    const queryWords = tokenizeQueryWordsForMatch(dateFilters.remainingQuery);
+    const wordTokenGroups = queryWords
+      .map((w) => (useExactMatch ? w.lookupTokens : w.tokens))
+      .filter((tokens) => tokens.length > 0);
     if (wordTokenGroups.length === 0) {
       if (!dateRange) {
         return { documents: [], total: 0, hasMore: false };
       }
       // 日付語のみ: documents.fileDate の範囲クエリで答える
       const dateOnlyResult = await searchByDateRange(dateRange, limit, offset);
-      setCache(cacheKey, dateOnlyResult);
-      return dateOnlyResult;
+      // 日付語のほかに語があるのに、すべて索引用トークンを持たない(例: 「2026 東」の東)場合は、その語を
+      // 照合できないまま日付だけで答えることになる。完全一致とは言えないので fuzzy として返す
+      const result: SearchResult =
+        useExactMatch && queryWords.length > 0
+          ? { ...dateOnlyResult, matchMode: 'fuzzy', scanComplete: true }
+          : dateOnlyResult;
+      setCache(cacheKey, result);
+      return result;
     }
 
     // 全トークンのIDを収集
@@ -343,6 +466,7 @@ export const searchDocuments = onCall<SearchRequest>(
     const docMatchInfo = new Map<string, {
       score: number;
       matchedWords: Set<number>; // マッチした単語のインデックス
+      matchedTokenIds: Set<string>; // マッチしたトークン(網羅率。完全一致の照合順に使う)
     }>();
     let totalDocs = 0;
 
@@ -367,6 +491,7 @@ export const searchDocuments = onCall<SearchRequest>(
         const existing = docMatchInfo.get(docId);
         if (existing) {
           existing.score += tokenScore;
+          existing.matchedTokenIds.add(tokenId);
           for (const wi of wordIndices) {
             existing.matchedWords.add(wi);
           }
@@ -375,7 +500,7 @@ export const searchDocuments = onCall<SearchRequest>(
           for (const wi of wordIndices) {
             matchedWords.add(wi);
           }
-          docMatchInfo.set(docId, { score: tokenScore, matchedWords });
+          docMatchInfo.set(docId, { score: tokenScore, matchedWords, matchedTokenIds: new Set([tokenId]) });
         }
       };
 
@@ -400,12 +525,39 @@ export const searchDocuments = onCall<SearchRequest>(
     const requiredWordCount = wordTokenGroups.length;
     const filteredDocs = Array.from(docMatchInfo.entries())
       .filter(([, data]) => data.matchedWords.size === requiredWordCount)
-      .map(([docId, data]) => ({ docId, score: data.score }));
+      .map(([docId, data]) => ({ docId, score: data.score, coverage: data.matchedTokenIds.size }));
 
     if (filteredDocs.length === 0) {
       const result: SearchResult = { documents: [], total: 0, hasMore: false };
       setCache(cacheKey, result);
       return result;
+    }
+
+    // 完全一致優先 (contract=2): 語全体が含まれる書類だけを返す。確認できた範囲に1件も無いときだけ、
+    // 下の従来経路(語内の2文字断片のどれかが当たれば一致)にフォールバックする。
+    // 従来候補は照合の結果から作らず、0件と判明した時点で従来の経路をそのまま使う(AC10・AC12の挙動と
+    // truncated/actualMatchedCount の契約は不変)。
+    let exactScanComplete = true;
+    if (useExactMatch) {
+      const scan = await scanForExactMatches(filteredDocs, queryWords.map((w) => w.matchText), dateRange);
+      exactScanComplete = scan.scanComplete;
+      if (scan.matches.length > 0) {
+        const matches = scan.matches;
+        // 多段ソート: fileDate desc nulls last → score desc → processedAt desc → docId asc
+        matches.sort(compareSearchResults);
+        const exactResult: SearchResult = {
+          documents: matches.slice(offset, offset + limit).map(({ docId, score, data }) =>
+            toSearchResultDocument(docId, data, score)
+          ),
+          total: matches.length,
+          hasMore: offset + limit < matches.length,
+          matchMode: 'exact',
+          scanComplete: scan.scanComplete,
+          resultSetId: computeResultSetId(matches.map((m) => m.docId)),
+        };
+        setCache(cacheKey, exactResult);
+        return exactResult;
+      }
     }
 
     // OOM ガード暫定 (Issue #402 段階2)。256MiB Functions で getAll の戻りメモリを
@@ -434,6 +586,7 @@ export const searchDocuments = onCall<SearchRequest>(
 
     const sortableDocs: SortableSearchDoc[] = [];
     const orphanedDocIds: string[] = [];
+    let splitExcludedCount = 0;
     for (let i = 0; i < filteredDocs.length; i++) {
       const snapshot = allDocSnapshots[i]!;
       const docId = filteredDocs[i]!.docId;
@@ -447,8 +600,10 @@ export const searchDocuments = onCall<SearchRequest>(
       // 複合PDFであり検索結果に露出させてはならない。onDocumentWriteSearchIndex
       // トリガー側でも新規遷移時にインデックス削除するが、遷移前に登録済みの
       // 滞留エントリを確実に除外するため取得後にも防御的にフィルタする。
-      if (data.status === 'split') {
-        orphanedDocIds.push(docId);
+      // isSplitSource=true は、再処理で status が processed に戻った分割元(別Issueで扱う既存の穴)。
+      // 全文を読んでいる従来経路でも、読めるものは除外する
+      if (data.status === 'split' || data.isSplitSource === true) {
+        splitExcludedCount++;
         continue;
       }
       sortableDocs.push({
@@ -462,7 +617,7 @@ export const searchDocuments = onCall<SearchRequest>(
     if (orphanedDocIds.length > 0) {
       console.warn(
         `[searchDocuments] Orphaned index entries detected: ${orphanedDocIds.length}/${filteredDocs.length}`,
-        { query, sampleDocIds: orphanedDocIds.slice(0, 10) }
+        { queryLength: query.length, splitExcludedCount, sampleDocIds: orphanedDocIds.slice(0, 10) }
       );
     }
 
@@ -500,6 +655,12 @@ export const searchDocuments = onCall<SearchRequest>(
       ...(truncated && {
         truncated: true as const,
         actualMatchedCount: dateRange ? total : truncatedBeforeCount,
+      }),
+      // 完全一致優先 (contract=2) で完全一致が無く、従来の緩い一致を返した場合の付帯情報
+      ...(useExactMatch && {
+        matchMode: 'fuzzy' as const,
+        scanComplete: exactScanComplete,
+        resultSetId: computeResultSetId(rangedDocs.map((d) => d.docId)),
       }),
     };
 

@@ -7,8 +7,8 @@
  * - キャッシュ対応（TanStack Query）
  */
 
-import { useState, useCallback, useEffect } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState, useCallback, useEffect, useRef } from 'react';
+import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { callFunction } from '@/lib/callFunction';
 
 /** 検索結果ドキュメント */
@@ -38,6 +38,15 @@ export interface SearchResult {
    * SearchBar で「上位 N 件のみ表示しています (実 M 件中)」バナー表示用 (Issue #497)。
    */
   actualMatchedCount?: number;
+  /**
+   * 完全一致優先(contract=2)のときだけ付く(functions/src/search/searchDocuments.ts と同期)。
+   * 'exact': 検索語の全ての語が含まれる書類だけ / 'fuzzy': 確認できた範囲に完全一致が無く、従来の緩い一致を返した
+   */
+  matchMode?: 'exact' | 'fuzzy';
+  /** 候補を全件照合し切ったか。false は候補が多く、一部だけ確認した */
+  scanComplete?: boolean;
+  /** この結果集合を表す識別子。ページ間で食い違ったら、先頭から取り直す */
+  resultSetId?: string;
 }
 
 /** 検索リクエスト */
@@ -45,7 +54,14 @@ interface SearchRequest {
   query: string;
   limit?: number;
   offset?: number;
+  /** 検索契約のバージョン。2 で完全一致優先・resultSetId を有効にする */
+  contract?: number;
+  /** サーバーのページ別キャッシュを使わず計算し直す(ページ間の食い違いからの取り直し用) */
+  noCache?: boolean;
 }
+
+/** 完全一致優先の検索契約のバージョン(サーバーと同じ値) */
+const SEARCH_CONTRACT = 2;
 
 /** 検索フックの戻り値 */
 interface UseSearchResult {
@@ -66,6 +82,10 @@ interface UseSearchResult {
    * 0 のときは BE contract 違反として SearchBar のバナーは非表示 (上の AND 短絡)。
    */
   actualMatchedCount: number;
+  /** 先頭ページの matchMode(検索語ごとに1つ)。旧サーバーでは undefined */
+  matchMode: 'exact' | 'fuzzy' | undefined;
+  /** 候補を全件照合し切ったか(旧サーバーでは完了扱い) */
+  scanComplete: boolean;
   isLoading: boolean;
   isError: boolean;
   error: Error | null;
@@ -85,74 +105,111 @@ async function searchDocumentsApi(request: SearchRequest): Promise<SearchResult>
 
 /**
  * ドキュメント検索フック
+ *
+ * 各ページを1回ずつ結合する(useInfiniteQuery)。以前は1ページ目を蓄積せず、2ページ目以降の
+ * data.documents を「蓄積」と「表示」の両方に足していたため、「もっと見る」で先頭ページが消え、
+ * 2ページ目が重複していた。
+ *
+ * ページごとにサーバー側でキャッシュされた結果が別時点のものだと、offset の境界で重複・欠落する。
+ * 全ページが同じ結果集合(resultSetId)かを確かめ、食い違ったらキャッシュを使わずに全ページを
+ * 取り直す(1検索につき1回まで。取り直しても食い違う場合は、データが動いているだけなので繰り返さない)。
  */
 export function useSearch(): UseSearchResult {
   const queryClient = useQueryClient();
   const [query, setQuery] = useState('');
-  const [offset, setOffset] = useState(0);
-  const [allResults, setAllResults] = useState<SearchResultDocument[]>([]);
   const limit = 20;
+  // 次のリクエストでサーバーのキャッシュを使わない(取り直し中だけ true)
+  const bypassCacheRef = useRef(false);
+  // この検索語で、取り直しを既に行ったか
+  const refetchedRef = useRef(false);
 
-  // 検索クエリ実行
   const {
     data,
     isLoading,
     isError,
     error,
-  } = useQuery({
-    queryKey: ['search', query, offset],
-    queryFn: () => searchDocumentsApi({ query, limit, offset }),
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+    refetch,
+  } = useInfiniteQuery({
+    queryKey: ['search', query],
+    queryFn: ({ pageParam }) =>
+      searchDocumentsApi({
+        query,
+        limit,
+        offset: pageParam,
+        contract: SEARCH_CONTRACT,
+        ...(bypassCacheRef.current ? { noCache: true } : {}),
+      }),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, allPages) => (lastPage.hasMore ? allPages.length * limit : undefined),
     enabled: query.length >= 2,  // 2文字以上で検索開始
     staleTime: 5 * 60 * 1000,  // 5分キャッシュ
   });
 
+  const pages = data?.pages ?? [];
+  const firstPage = pages[0];
+  const lastPage = pages[pages.length - 1];
+
+  // ページ間の結果集合の食い違いを検知したら、1回だけ、キャッシュを使わずに取り直す
+  const firstSetId = firstPage?.resultSetId;
+  const mismatch =
+    firstSetId !== undefined &&
+    pages.some((p) => p.resultSetId !== undefined && p.resultSetId !== firstSetId);
+  useEffect(() => {
+    if (!mismatch || refetchedRef.current || isFetchingNextPage) return;
+    refetchedRef.current = true;
+    bypassCacheRef.current = true;
+    void refetch().finally(() => {
+      bypassCacheRef.current = false;
+    });
+  }, [mismatch, isFetchingNextPage, refetch]);
+
   // 検索実行
   const search = useCallback((newQuery: string) => {
+    refetchedRef.current = false;
+    bypassCacheRef.current = false;
     setQuery(newQuery);
-    setOffset(0);
-    setAllResults([]);
   }, []);
 
   // もっと読み込む
   const loadMore = useCallback(() => {
-    if (data?.hasMore) {
-      setOffset((prev) => prev + limit);
+    if (hasNextPage && !isFetchingNextPage) {
+      void fetchNextPage();
     }
-  }, [data?.hasMore]);
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
 
   // リセット
   const reset = useCallback(() => {
+    refetchedRef.current = false;
+    bypassCacheRef.current = false;
     setQuery('');
-    setOffset(0);
-    setAllResults([]);
     queryClient.invalidateQueries({ queryKey: ['search'] });
   }, [queryClient]);
 
-  // 結果を結合（ページネーション対応）
-  const results = offset === 0
-    ? (data?.documents || [])
-    : [...allResults, ...(data?.documents || [])];
-
-  // offsetが変わった時に結果を蓄積
-  useEffect(() => {
-    if (offset > 0 && data?.documents && data.documents.length > 0) {
-      setAllResults((prev) => {
-        if (prev.includes(data.documents[0] as SearchResultDocument)) {
-          return prev;
-        }
-        return [...prev, ...data.documents];
-      });
-    }
-  }, [offset, data]);
+  // 食い違いが残っている間(取り直し前・取り直し中・取り直し失敗・再び食い違い)は、先頭ページと
+  // 同じ結果集合の連続したページだけを表示する(重複・欠落のある混在表示を出さない)
+  const visiblePages = mismatch
+    ? pages.slice(
+        0,
+        Math.max(
+          1,
+          pages.findIndex((p) => p.resultSetId !== undefined && p.resultSetId !== firstSetId)
+        )
+      )
+    : pages;
 
   return {
     query,
     setQuery: search,
-    results,
-    total: data?.total || 0,
-    hasMore: data?.hasMore || false,
-    truncated: data?.truncated ?? false,
-    actualMatchedCount: data?.actualMatchedCount ?? 0,
+    results: visiblePages.flatMap((p) => p.documents),
+    total: lastPage?.total || 0,
+    hasMore: hasNextPage || false,
+    truncated: firstPage?.truncated ?? false,
+    actualMatchedCount: firstPage?.actualMatchedCount ?? 0,
+    matchMode: firstPage?.matchMode,
+    scanComplete: firstPage?.scanComplete ?? true,
     isLoading,
     isError,
     error: error as Error | null,
