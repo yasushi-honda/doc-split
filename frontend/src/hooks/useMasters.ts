@@ -1531,6 +1531,13 @@ async function bulkImportCustomersWithActions(
       if (item.action === 'overwrite' && item.existingId) {
         // 上書き: 既存ドキュメントを更新
         const docRef = doc(db, COLLECTION_PATHS.customers, item.existingId)
+        // プレビュー後に改名されていたら、古い名前と正式表記を書き戻さない
+        const currentName = existingNameById.get(item.existingId)
+        if (item.data.officialName && currentName !== undefined && normalizeName(currentName) !== normalizedName) {
+          console.error(`[bulkImportCustomersWithActions] "${normalizedName}" は照合後に名前が変わっています`)
+          failedNames.push(normalizedName)
+          continue
+        }
         // 正式表記は、書込み時点の保存名の別の表記であるときだけ書く
         const officialName = deriveOfficialName(item.data.officialName, existingNameById.get(item.existingId) ?? '')
         if (item.data.officialName && !officialName) {

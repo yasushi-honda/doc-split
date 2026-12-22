@@ -84,8 +84,15 @@ describe('CSV取込の書込み', () => {
     expect(mockSetDoc.mock.calls[0]?.[1]).toMatchObject({ name: '沢村恵', officialName: '澤村惠' })
   })
 
-  it('書込み時点の保存名と合わなければ書かず、手入力対象として返す', async () => {
+  it('プレビュー後に改名された行は、ほかの項目も書かずに失敗として返す', async () => {
     mockGetDocs.mockResolvedValue(snapshotOf([{ id: 'cust-1', data: { name: '鈴木花子' } }]))
+    const result = await bulkImport([{ data, existingId: 'cust-1', action: 'overwrite' }])
+    expect(mockUpdateDoc).not.toHaveBeenCalled()
+    expect(result.failedNames).toEqual(['沢村恵'])
+  })
+
+  it('書込み時点の保存名と合わなければ書かず、手入力対象として返す', async () => {
+    mockGetDocs.mockResolvedValue(snapshotOf([{ id: 'cust-1', data: { name: '沢村恵　' } }]))
     const result = await bulkImport([{ data, existingId: 'cust-1', action: 'overwrite', officialNameOnly: true }])
     expect(mockUpdateDoc).not.toHaveBeenCalled()
     expect(result.officialNameRejected).toEqual(['澤村惠'])

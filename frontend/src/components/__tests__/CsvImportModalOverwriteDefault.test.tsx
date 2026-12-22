@@ -232,7 +232,7 @@ describe('CsvImportModal 正式表記(ADR-0034)', () => {
     const [item] = await importCsv([
       { csvData: row().csvData, existingData: null, isDuplicate: false, sameNameExistingCount: 0 },
     ], OLD_CSV, () => expect(screen.getByRole('cell', { name: '澤村惠' })).toBeDefined())
-    expect(item).toMatchObject({ action: 'add', data: { officialName: '澤村惠' } })
+    expect(item?.action).toBe('add')
   })
 
   it('ID一致の行で、保存済みの別表記が文字列でも取り込める', async () => {
@@ -249,5 +249,33 @@ describe('CsvImportModal 正式表記(ADR-0034)', () => {
     mockCheckCustomers.mockResolvedValue([])
     await uploadCsv('id,顧客名,フリガナ\ncust-1,澤村惠,サワムラメグミ\n')
     await waitFor(() => expect(screen.getByText('IDが一致（既存データを更新）')).toBeDefined())
+  })
+
+  it('ID一致の行でも、保存値が変わらないフリガナの表記差は正式表記だけの差分にする', async () => {
+    mockCheckCustomers.mockResolvedValue([])
+    const onImport = vi.fn().mockResolvedValue({
+      added: 0, overwritten: 1, skipped: 0, skippedNames: [], failedNames: [],
+    })
+    render(
+      <CsvImportModal
+        type="customer"
+        isOpen
+        onClose={() => {}}
+        onImport={onImport}
+        existingRecords={[{ id: 'cust-1', name: '沢村恵', furigana: 'サワムラメグミ', aliases: ['澤村惠'] } as never]}
+      />
+    )
+    await uploadCsv('id,顧客名,フリガナ\ncust-1,澤村惠,ｻﾜﾑﾗﾒｸﾞﾐ\n')
+    fireEvent.click(await screen.findByRole('button', { name: /件上書き/ }))
+    await waitFor(() => expect(onImport).toHaveBeenCalled())
+    expect(onImport.mock.calls[0]?.[0][0]).toMatchObject({ officialNameOnly: true, data: { officialName: '澤村惠' } })
+  })
+
+  it('追加になる行は、同名が複数でも保存される正式表記を出す', async () => {
+    await importCsv(
+      [{ ...row({ furigana: 'ベツノヨミ' }, { aliases: '' }), sameNameExistingCount: 2, sameReadingExisting: false }],
+      OLD_CSV,
+      () => expect(screen.getByRole('cell', { name: '澤村惠' })).toBeDefined()
+    )
   })
 })

@@ -212,6 +212,14 @@ function manualOfficialNameRows(rows: PreviewRow[]): { csvName: string; candidat
   })
 }
 
+/** フリガナは保存時に正規化するため、保存される値が既存と同じなら既存の表記にそろえて比べる */
+function withSavedFurigana(csvData: AnyCSVData, existingFurigana: string | undefined): AnyCSVData {
+  const { furigana } = csvData as CustomerCSVRow
+  return furigana && existingFurigana && normalizeName(furigana) === existingFurigana
+    ? { ...csvData, furigana: existingFurigana } as AnyCSVData
+    : csvData
+}
+
 export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecords }: CsvImportModalProps) {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [fileName, setFileName] = useState<string | null>(null)
@@ -374,13 +382,13 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
         if (type === 'customer') {
           // IDで1人に定まるため、同名の件数やフリガナは見ない
           const row = csvData as CustomerCSVRow
-          const existing = m.existing as unknown as { officialName?: string; aliases?: string[] | string }
+          const existing = m.existing as unknown as { officialName?: string; furigana?: string; aliases?: string[] | string }
           const officialName = deriveOfficialName(row.originalName, m.existing.name)
           if (officialName) {
             csvData = { ...row, officialName }
             officialNameOnly = officialName !== existing.officialName && isExactMatchData(
               type,
-              { ...row, aliases: canonicalizeAliasesForCompare(row.aliases) } as AnyCSVData,
+              withSavedFurigana({ ...row, aliases: canonicalizeAliasesForCompare(row.aliases) } as AnyCSVData, existing.furigana),
               { ...existing, ...m.existing, aliases: Array.isArray(existing.aliases) ? existing.aliases.join('|') : existing.aliases } as unknown as AnyCSVData
             )
           }
@@ -481,11 +489,7 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
           let readingConflict = false
           if (type === 'customer') {
             const row = csvData as CustomerCSVRow
-            if (!item.isDuplicate) {
-              // 新規追加で保存する値を、プレビューにも出す
-              const added = deriveOfficialName(row.originalName, row.name)
-              if (added) csvData = { ...row, officialName: added }
-            } else if (existing?.name && !ambiguous) {
+            if (existing?.name && !ambiguous) {
               const derived = deriveOfficialName(row.originalName, existing.name)
               const csvReading = furiganaKey(row.furigana)
               const existingReading = furiganaKey(existing.furigana)
@@ -497,18 +501,12 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
               }
             }
           }
+          const sameNameCount = item.sameNameExistingCount ?? 1
           const exactWithoutOfficialName = item.isDuplicate
-            && isExactMatchData(type, item.csvData, item.existingData, item.sameNameExistingCount ?? 1)
+            && isExactMatchData(type, item.csvData, item.existingData, sameNameCount)
           const officialNameDiffers = officialName !== undefined && officialName !== existing?.officialName
-          // フリガナは保存時に正規化するため、保存される値が変わらない表記差は差分にしない
-          const csvFurigana = (item.csvData as CustomerCSVRow).furigana
-          const officialNameOnly = officialNameDiffers && (
-            exactWithoutOfficialName || (
-              !!csvFurigana && normalizeName(csvFurigana) === existing?.furigana
-              && isExactMatchData(type, { ...item.csvData, furigana: existing.furigana } as AnyCSVData,
-                item.existingData, item.sameNameExistingCount ?? 1)
-            )
-          )
+          const officialNameOnly = officialNameDiffers && isExactMatchData(
+            type, withSavedFurigana(item.csvData, existing?.furigana), item.existingData, sameNameCount)
           const exactMatch = exactWithoutOfficialName && !officialNameOnly
           // 追加にすると二重登録になる行は、チェックを外した(曖昧な行では既定の)動作を'skip'にする
           const uncheckedAction: ImportAction =
@@ -625,6 +623,13 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
     if (value === undefined || value === null || value === '') return '-'
     if (Array.isArray(value)) return value.length > 0 ? value.join('|') : '-'
     return String(value)
+  }
+
+  // 追加する行は、書込み側が元の表記から正式表記を導出するので、その値を出す
+  const getRowValue = (row: PreviewRow, key: string): string => {
+    if (key !== 'officialName' || row.action !== 'add') return getCellValue(row.csvData, key)
+    const { originalName, name } = row.csvData as CustomerCSVRow
+    return deriveOfficialName(originalName, name) ?? '-'
   }
 
   return (
@@ -923,7 +928,7 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
                                 <TableCell className="text-xs text-blue-600 font-medium">CSV</TableCell>
                                 {config.columns.map(col => (
                                   <TableCell key={col.key} className="text-sm">
-                                    {getCellValue(row.csvData, col.key)}
+                                    {getRowValue(row, col.key)}
                                   </TableCell>
                                 ))}
                               </TableRow>
@@ -997,7 +1002,7 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
                                       </TableCell>
                                       {config.columns.map(col => (
                                         <TableCell key={col.key} className="text-sm">
-                                          {getCellValue(row.csvData, col.key)}
+                                          {getRowValue(row, col.key)}
                                         </TableCell>
                                       ))}
                                     </TableRow>
@@ -1089,7 +1094,7 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
                           <TableRow key={index}>
                             {config.columns.map(col => (
                               <TableCell key={col.key}>
-                                {getCellValue(row.csvData, col.key)}
+                                {getRowValue(row, col.key)}
                               </TableCell>
                             ))}
                           </TableRow>

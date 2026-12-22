@@ -470,7 +470,7 @@ function CustomersMaster() {
 
         {/* 追加ダイアログ */}
         <Dialog open={isAddOpen} onOpenChange={(open) => { setIsAddOpen(open); if (!open) resetForm() }}>
-          <DialogContent>
+          <DialogContent className="max-h-[90vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>利用者追加</DialogTitle>
             </DialogHeader>
@@ -551,7 +551,7 @@ function CustomersMaster() {
 
         {/* 編集ダイアログ */}
         <Dialog open={!!editingCustomer} onOpenChange={() => setEditingCustomer(null)}>
-          <DialogContent>
+          <DialogContent className="max-h-[90vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>利用者編集</DialogTitle>
             </DialogHeader>
