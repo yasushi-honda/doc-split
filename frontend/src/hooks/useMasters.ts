@@ -508,7 +508,18 @@ async function saveMasterEdit(
   })
 }
 
+/** 書類種別・ケアマネは同名を持てない(自動採番IDの行も含めて確認する) */
+async function assertNameNotUsed(path: string, id: string, name: string): Promise<void> {
+  const snapshot = await getDocs(collection(db, path))
+  if (snapshot.docs.some((d) => d.id !== id && d.data().name === name)) {
+    throw new MasterEditError(`「${name}」は既に登録されています`)
+  }
+}
+
 async function updateDocumentType(params: UpdateDocumentTypeParams): Promise<string> {
+  if (params.originalName !== params.name) {
+    await assertNameNotUsed(COLLECTION_PATHS.documents, params.id, params.name)
+  }
   return saveMasterEdit(
     COLLECTION_PATHS.documents,
     params.id,
@@ -961,6 +972,9 @@ async function updateCareManager(params: UpdateCareManagerParams): Promise<strin
   const data: DocumentData & { name: string } = { name: normalizedName }
   if (params.email !== undefined) {
     data.email = params.email || null // 空文字の場合はnullに
+  }
+  if (params.originalName !== normalizedName) {
+    await assertNameNotUsed(COLLECTION_PATHS.caremanagers, params.id, normalizedName)
   }
   return saveMasterEdit(
     COLLECTION_PATHS.caremanagers,

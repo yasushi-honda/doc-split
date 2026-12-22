@@ -139,3 +139,17 @@ describe('事業所の名前変更と重複フラグ', () => {
     expect(fs.updateDoc.mock.calls[0]![1]).toHaveProperty('isDuplicate', expected)
   })
 })
+
+describe.each([
+  ['書類種別', useUpdateDocumentType],
+  ['ケアマネ', useUpdateCareManager],
+] as const)('%sの同名拒否', (_label, useUpdate) => {
+  it('自動採番IDの行を、別の行が使う名前には変えられない', async () => {
+    vi.resetAllMocks()
+    fs.getDocs.mockResolvedValue({ docs: [{ id: 'other', data: () => ({ name: '新名' }) }] })
+    await expect(
+      run(useUpdate, { id: 'auto-row', originalName: '旧名', name: '新名' }),
+    ).rejects.toThrow('既に登録されています')
+    expect(fs.updateDoc).not.toHaveBeenCalled()
+  })
+})

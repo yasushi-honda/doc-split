@@ -72,8 +72,11 @@ import { useSettings, useUpdateSettings } from '@/hooks/useSettings'
 import { CsvImportModal } from '@/components/CsvImportModal'
 import type { CustomerCSVRow, OfficeCSVRow, CareManagerCSVRow, DocumentTypeCSVRow } from '@/lib/csvParser'
 
-const editErrorMessage = (error: unknown) =>
-  error instanceof MasterEditError ? error.message : '更新に失敗しました'
+const editErrorMessage = (error: unknown) => {
+  if (error instanceof MasterEditError) return error.message
+  console.error('Failed to update master:', error)
+  return '更新に失敗しました'
+}
 
 // 汎用データ型
 type AnyCSVData = CustomerCSVRow | OfficeCSVRow | CareManagerCSVRow | DocumentTypeCSVRow
