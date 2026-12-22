@@ -14,7 +14,7 @@ import {
   setDoc,
   deleteDoc,
   updateDoc,
-  writeBatch,
+  runTransaction,
   serverTimestamp,
   type QuerySnapshot,
   type DocumentData,
@@ -485,18 +485,23 @@ async function saveMasterEdit(
     await updateDoc(currentRef, data)
     return id
   }
-  const current = await getDoc(currentRef)
   const namedRef = doc(db, path, renamedTo)
-  // 移し替え先が使用中なら上書きせず、自動採番IDにする
-  const targetRef = (await getDoc(namedRef)).exists() ? doc(collection(db, path)) : namedRef
-  const batch = writeBatch(db)
-  const carried: DocumentData = { ...current.data(), ...data }
-  // 本体に id を持つドキュメント(ケアマネ)は、移し替え先のIDに合わせる
-  if ('id' in carried) carried.id = targetRef.id
-  batch.set(targetRef, carried)
-  batch.delete(currentRef)
-  await batch.commit()
-  return targetRef.id
+  return runTransaction(db, async (transaction) => {
+    const current = await transaction.get(currentRef)
+    // 別の画面で先に移し替え・削除された場合に、行を作り直さない
+    if (!current.exists()) {
+      throw new Error('編集対象が見つかりません。画面を再読み込みしてください')
+    }
+    // 移し替え先が使用中なら上書きせず、自動採番IDにする
+    const named = await transaction.get(namedRef)
+    const targetRef = named.exists() ? doc(collection(db, path)) : namedRef
+    const carried: DocumentData = { ...current.data(), ...data }
+    // 本体に id を持つドキュメント(ケアマネ)は、移し替え先のIDに合わせる
+    if ('id' in carried) carried.id = targetRef.id
+    transaction.set(targetRef, carried)
+    transaction.delete(currentRef)
+    return targetRef.id
+  })
 }
 
 async function updateDocumentType(params: UpdateDocumentTypeParams): Promise<string> {

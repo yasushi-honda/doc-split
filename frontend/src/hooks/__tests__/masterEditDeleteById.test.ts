@@ -12,9 +12,8 @@ const fs = vi.hoisted(() => ({
   setDoc: vi.fn(),
   deleteDoc: vi.fn(),
   getDoc: vi.fn(),
-  batchSet: vi.fn(),
-  batchDelete: vi.fn(),
-  batchCommit: vi.fn(),
+  txSet: vi.fn(),
+  txDelete: vi.fn(),
 }))
 
 vi.mock('firebase/firestore', async () => ({
@@ -26,7 +25,8 @@ vi.mock('firebase/firestore', async () => ({
   setDoc: fs.setDoc,
   deleteDoc: fs.deleteDoc,
   getDoc: fs.getDoc,
-  writeBatch: () => ({ set: fs.batchSet, delete: fs.batchDelete, commit: fs.batchCommit }),
+  runTransaction: (_db: unknown, fn: (tx: unknown) => unknown) =>
+    fn({ get: fs.getDoc, set: fs.txSet, delete: fs.txDelete }),
 }))
 vi.mock('@/lib/firebase', () => ({ db: {} }))
 
@@ -83,12 +83,11 @@ describe.each(cases)('%sの編集・削除', (_label, useUpdate, useDelete, extr
     )
     const id = await run(useUpdate, { id: 'old-id', originalName: '旧名', name: '新名', ...extra })
     expect(id).toBe('新名')
-    expect(fs.batchSet).toHaveBeenCalledWith(
+    expect(fs.txSet).toHaveBeenCalledWith(
       { id: '新名' },
       expect.objectContaining({ name: '新名', aliases: ['別表記'], isDuplicate: true }),
     )
-    expect(fs.batchDelete).toHaveBeenCalledWith({ id: 'old-id' })
-    expect(fs.batchCommit).toHaveBeenCalledTimes(1)
+    expect(fs.txDelete).toHaveBeenCalledWith({ id: 'old-id' })
   })
 
   it('本体の id 項目は移し替え先に合わせる', async () => {
@@ -96,13 +95,21 @@ describe.each(cases)('%sの編集・削除', (_label, useUpdate, useDelete, extr
       snapshot(ref.id === 'old-id' ? { ...existing, id: 'old-id' } : undefined),
     )
     await run(useUpdate, { id: 'old-id', originalName: '旧名', name: '新名', ...extra })
-    expect(fs.batchSet.mock.calls[0]![1]).toHaveProperty('id', '新名')
+    expect(fs.txSet.mock.calls[0]![1]).toHaveProperty('id', '新名')
+  })
+
+  it('移し替え元が既に無ければ、何も作らずに失敗する', async () => {
+    fs.getDoc.mockResolvedValue(snapshot(undefined))
+    await expect(
+      run(useUpdate, { id: 'gone-id', originalName: '旧名', name: '新名', ...extra }),
+    ).rejects.toThrow('再読み込み')
+    expect(fs.txSet).not.toHaveBeenCalled()
   })
 
   it('移し替え先のIDが使用中なら、上書きせず別のIDにする', async () => {
     fs.getDoc.mockResolvedValue(snapshot(existing))
     const id = await run(useUpdate, { id: 'old-id', originalName: '旧名', name: '新名', ...extra })
     expect(id).toBe('auto-id')
-    expect(fs.batchSet).toHaveBeenCalledWith({ id: 'auto-id' }, expect.any(Object))
+    expect(fs.txSet).toHaveBeenCalledWith({ id: 'auto-id' }, expect.any(Object))
   })
 })

@@ -1148,7 +1148,7 @@ function OfficesMaster() {
       originalName: editingOffice.name,
       name: formName,
       shortName: formShortName,
-      notes: formNotes.trim() || undefined,
+      notes: formNotes.trim(), // 空文字は「消去」
     })
     // エイリアス差分をAPI経由で同期
     const newAliases = formAliases.trim()
@@ -1537,10 +1537,10 @@ function CareManagersMaster() {
   const handleUpdate = async () => {
     if (!editingCM) return
     await updateCareManager.mutateAsync({
-      id: editingCM.id,
+      id: editingCM.id!, // 一覧の取得で必ず設定される
       originalName: editingCM.name,
       name: formName,
-      email: formEmail.trim() || undefined,
+      email: formEmail.trim(), // 空文字は「消去」
     })
     resetForm()
     setEditingCM(null)
@@ -1548,7 +1548,7 @@ function CareManagersMaster() {
 
   const handleDelete = async () => {
     if (!deleteTarget) return
-    await deleteCareManager.mutateAsync(deleteTarget.id)
+    await deleteCareManager.mutateAsync(deleteTarget.id!)
     setDeleteTarget(null)
   }
 
