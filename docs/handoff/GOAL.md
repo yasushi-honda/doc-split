@@ -1,5 +1,5 @@
 ---
-updated: 2026-12-07
+updated: 2026-12-22
 ---
 <!-- 前ミッション(dev/kanameone/cocoro環境監査・保守検証)は2026-07-20完遂。全文はdocs/handoff/LATEST.md参照。 -->
 <!-- Google Drive連携Phase1 (MVP)実装ミッションは2026-07-22完了(PR#700マージ)。詳細は本ファイル末尾「Google Drive連携Phase1完遂」節+docs/handoff/LATEST.md参照。 -->
@@ -16,7 +16,15 @@ updated: 2026-12-07
 
 **未確認**: 停止後の実際の請求額の推移(trigger=次回の請求確認)。クライアントへの停止連絡の要否・実施状況は不明。
 
-## 現在のミッション【完了・2026-11-11開始、2026-11-12に先方が了承→実装・マージ・dev検証・kanameone反映済み、マニュアル更新(PR #1228)もマージ済み、先方への完了報告は2026-11-13に送付済み】複数名が載るFAXの手動複製ボタン(決定記録: `docs/adr/0032-manual-fax-duplication.md`、承認済み計画: `/Users/yyyhhh/.claude/plans/bubbly-swimming-hopcroft.md`)
+## 現在のミッション【進行中・2026-12-22開始】利用者名の旧字体表示(kanameone相談⑤。決定記録と段階: `docs/adr/0034-customer-official-name.md`)
+
+### 進行中の tasks(各1PR。kanameoneへ反映してから次へ)
+- [x] PR1: 本番の調査(読み取り専用、#1272、2026-12-22に実行)
+- [ ] PR2: 正式表記の欄の追加と収集(反映後、先方にカイポケCSVの再取込を依頼)
+- [ ] PR3: 画面の表示と検索
+- [ ] PR4: Drive出力と改名(kanameoneの改名は、dry-runの件数を見て承認を得てから)
+
+## 【完了・前ミッション・完了・2026-11-11開始、2026-11-12に先方が了承→実装・マージ・dev検証・kanameone反映済み、マニュアル更新(PR #1228)もマージ済み、先方への完了報告は2026-11-13に送付済み】複数名が載るFAXの手動複製ボタン(決定記録: `docs/adr/0032-manual-fax-duplication.md`、承認済み計画: `/Users/yyyhhh/.claude/plans/bubbly-swimming-hopcroft.md`)
 
 先方(kanameone)の依頼で、1枚のFAXに載る最大3名分を、詳細画面の「他の利用者用に複製」ボタンで利用者別の書類に増やす(元の書類は今の利用者のまま、グループ合計最大5名、全テナントの基本機能、自動複製は戻さない)。**仕様案は2026-11-11に先方へ送付し、2026-11-12に先方(かなめ様)が「いただいた内容でお願いします」と了承した。実装は feature ブランチ `feature/manual-fax-duplication`(2026-11-12、PR #1227としてマージ済み(`97185c5b`)、dev検証済み、kanameone反映済み)**。
 **同姓同名の件**(先方の依頼の2点目)は、2026-11-12に先方が確認の回答を返した(下記「🔄 中断点」)。利用者Aは統合済み。利用者Bは、契約終了のマスターに契約中の方の書類42件が紐づいていたと判明し、**付け替え済み**(2026-11-13、決裁者の番号単位の承認→実行→独立した再読み取りで、移す元0件・移す先42件を確認。詳細はLATEST.md)。
@@ -426,6 +434,8 @@ cocoro/kanameから、書類（ケアプラン・医療・介護保険証等）�
 - [x] 【対応不要】[PLAUSIBLE、現状実害なし] useRetryDriveExportのonSuccessが`['document', docId]`クエリを無効化しておらず将来的にDrive状態を読むuseDocument(docId)呼び出しが古いキャッシュを表示しうる（frontend/src/hooks/useDriveExportErrors.ts:86。現時点でuseDocument(docId)の唯一の呼び出し元DocumentDetailModal.tsxはDrive系フィールドを読んでいないため実害なし）
 
 ## 🔄 中断点（in-flight）
+
+**2026-12-22(夜)**: 相談③は修正・kanameone反映済み。⑤はPR1まで完了。**次の一手**: ADR-0034のPR2に着手(mainから新しいbranch)。部分着手のタスクはない。検証コマンド: `gh pr list --state open`(0件のはず) / `git log --oneline -3`。以下は以前の記録。
 
 **2026-12-22**: #1259(一覧の絞り込み+並べ替えのインデックス不足)はkanameoneへ反映済み。Issueは同日クローズ済み。残りは、Functions・Rulesのデプロイworkflowの初回実行確認(次の反映時)。詳細はLATEST.md冒頭。下の2026-12-16の相談①〜⑤の返信待ちは継続。
 
