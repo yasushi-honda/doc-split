@@ -45,10 +45,49 @@ test('候補の利用者と書類を件数で数える', () => {
   });
 });
 
-test('出力には氏名を含めない', () => {
-  const json = JSON.stringify(auditCustomerOfficialName(masters, docs));
-  for (const m of masters) assert.ok(!json.includes(m.name), '氏名が出力に含まれる');
-  assert.ok(!/[一-龠]/.test(json));
+test('戻り値の葉はすべて数値(氏名・ID・担当名が混ざらない)', () => {
+  const assertOnlyNumbers = (v: unknown): void => {
+    if (typeof v === 'number') return;
+    assert.ok(v && typeof v === 'object' && !Array.isArray(v), '数値以外が出力に含まれる');
+    Object.values(v).forEach(assertOnlyNumbers);
+  };
+  assertOnlyNumbers(auditCustomerOfficialName(masters, docs));
+});
+
+test('IDなしの書類は、旧字体と空白の違いを越えて突き合わせる', () => {
+  const r = auditCustomerOfficialName(
+    [{ id: 'a', name: '渡辺一郎', aliases: ['渡邉一郎'] }],
+    [{ customerName: '渡邉 一郎', driveFileId: 'f' }],
+  );
+  assert.equal(r.documentsOfCandidates.total, 1);
+  assert.equal(r.documentsOfCandidates.withoutCustomerId, 1);
+  assert.equal(r.documentsOfCandidates.customersExported, 1);
+});
+
+test('同名の組は、今の数え方と新旧を寄せた数え方の両方を出す', () => {
+  const r = auditCustomerOfficialName(
+    [{ id: 'a', name: '渡辺一郎' }, { id: 'b', name: '渡邉一郎' }],
+    [{ customerName: '渡辺一郎' }],
+  );
+  assert.equal(r.customers.sameNameGroups, 0);
+  assert.equal(r.customers.sameNameGroupsIgnoringVariants, 1);
+  assert.equal(r.documentsOfCandidates.withoutCustomerIdAmbiguous, 1);
+});
+
+test('Drive設定の既知の値はそのまま出す', () => {
+  const types = ['fixed', 'careManager', 'customer', 'documentCategory', 'date'];
+  assert.deepEqual(
+    summarizeDriveSettings(
+      { template: types.map((type) => ({ type })), furiganaFallback: 'useNameInitial' },
+      { driveFolderClaimRead: true },
+    ),
+    {
+      templateSegmentTypes: types,
+      furiganaFallback: 'useNameInitial',
+      driveExport: false,
+      driveFolderClaimRead: true,
+    },
+  );
 });
 
 test('Drive設定は階層の種類と挙動だけを出し、固定文字列は出さない', () => {

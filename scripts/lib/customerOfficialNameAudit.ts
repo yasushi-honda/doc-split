@@ -102,6 +102,7 @@ export function auditCustomerOfficialName(masters: AuditMaster[], documents: Aud
       ambiguousAlias,
       containsVariantTargetChar,
       sameNameGroups: new Set([...sameNameRaw].map(stripInternalSpaces)).size,
+      sameNameGroupsIgnoringVariants: [...mastersByKey.values()].filter((ids) => ids.length > 1).length,
     },
     documentsOfCandidates: {
       total,
