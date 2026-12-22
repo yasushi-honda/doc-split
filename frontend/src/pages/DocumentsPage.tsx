@@ -92,6 +92,7 @@ import { useInfiniteScroll } from '@/hooks/useInfiniteScroll'
 import { getDisplayFileName } from '@/utils/getDisplayFileName'
 import type { Document, DocumentStatus } from '@shared/types'
 import type { GroupType } from '@/hooks/useDocumentGroups'
+import { isSortAvailable, resolveSort } from '@/lib/documentSort'
 
 // ソートヘッダーコンポーネント
 function SortableHeader({
@@ -101,6 +102,7 @@ function SortableHeader({
   currentOrder,
   onClick,
   hideOnMobile = false,
+  disabled = false,
 }: {
   label: string
   field: SortField
@@ -108,13 +110,16 @@ function SortableHeader({
   currentOrder: SortOrder
   onClick: (field: SortField) => void
   hideOnMobile?: boolean
+  disabled?: boolean
 }) {
   const isActive = currentField === field
 
   return (
     <th
-      className={`px-2 py-2 text-left text-xs font-medium text-gray-700 cursor-pointer hover:bg-gray-100 select-none whitespace-nowrap sm:px-4 sm:py-3 sm:text-sm ${hideOnMobile ? 'hidden lg:table-cell' : ''}`}
-      onClick={() => onClick(field)}
+      className={`px-2 py-2 text-left text-xs font-medium select-none whitespace-nowrap sm:px-4 sm:py-3 sm:text-sm ${disabled ? 'cursor-not-allowed text-gray-400' : 'cursor-pointer text-gray-700 hover:bg-gray-100'} ${hideOnMobile ? 'hidden lg:table-cell' : ''}`}
+      onClick={disabled ? undefined : () => onClick(field)}
+      aria-disabled={disabled || undefined}
+      title={disabled ? '書類種別・担当CM・期間で絞り込み中は、この列で並べ替えできません' : undefined}
     >
       <div className="flex items-center gap-1">
         <span className="truncate">{label}</span>
@@ -124,7 +129,7 @@ function SortableHeader({
           ) : (
             <ChevronDown className="h-3 w-3 text-blue-600 sm:h-4 sm:w-4" />
           )
-        ) : (
+        ) : disabled ? null : (
           <ArrowUpDown className="h-3 w-3 text-gray-400" />
         )}
       </div>
@@ -470,6 +475,15 @@ export function DocumentsPage() {
     }
   }, [setSearchParams])
 
+  // 絞り込みで使えなくなる列を選択中の場合は、登録日順に読み替える(#1259)
+  const sortNarrowing = {
+    documentType: documentTypeFilter,
+    careManager: careManagerFilter,
+    dateFrom: dateRange.dateFrom,
+    dateTo: dateRange.dateTo,
+  }
+  const { sortField: activeSortField, sortOrder: activeSortOrder } = resolveSort(sortField, sortOrder, sortNarrowing)
+
   // フィルターをDocumentFilters型に変換
   // showPendingProcessing=trueの場合はステータスフィルタを解除
   const effectiveStatusFilter = showPendingProcessing ? 'all' : statusFilter
@@ -486,9 +500,9 @@ export function DocumentsPage() {
     dateFrom,
     dateTo,
     dateField,
-    sortField,
-    sortOrder,
-  }), [effectiveStatusFilter, showSplit, documentTypeFilter, careManagerFilter, dateFrom, dateTo, dateField, sortField, sortOrder])
+    sortField: activeSortField,
+    sortOrder: activeSortOrder,
+  }), [effectiveStatusFilter, showSplit, documentTypeFilter, careManagerFilter, dateFrom, dateTo, dateField, activeSortField, activeSortOrder])
 
   // データ取得（無限スクロール対応）
   // 2026-09-08: pageSizeは`useInfiniteDocuments`の既定値(100)と一致させる必要があるため
@@ -580,13 +594,14 @@ export function DocumentsPage() {
 
   // ソートハンドラ
   const handleSort = useCallback((field: SortField) => {
-    if (sortField === field) {
-      setSortOrder(prev => prev === 'asc' ? 'desc' : 'asc')
+    if (activeSortField === field) {
+      setSortField(field)
+      setSortOrder(activeSortOrder === 'asc' ? 'desc' : 'asc')
     } else {
       setSortField(field)
       setSortOrder('asc')
     }
-  }, [sortField])
+  }, [activeSortField, activeSortOrder])
 
   // アップロード成功時のハンドラ
   // 2026-09-08 crossreview反映: pdfUploadStoreのcompletionCounterはファイルごとの
@@ -1459,14 +1474,14 @@ export function DocumentsPage() {
                           />
                         </th>
                       )}
-                      <SortableHeader label="ファイル名" field="fileName" currentField={sortField} currentOrder={sortOrder} onClick={handleSort} />
-                      <SortableHeader label="利用者名" field="customerName" currentField={sortField} currentOrder={sortOrder} onClick={handleSort} />
-                      <SortableHeader label="事業所" field="officeName" currentField={sortField} currentOrder={sortOrder} onClick={handleSort} hideOnMobile />
-                      <SortableHeader label="登録日" field="processedAt" currentField={sortField} currentOrder={sortOrder} onClick={handleSort} />
-                      <SortableHeader label="書類日付" field="fileDate" currentField={sortField} currentOrder={sortOrder} onClick={handleSort} hideOnMobile />
+                      <SortableHeader label="ファイル名" field="fileName" currentField={activeSortField} currentOrder={activeSortOrder} onClick={handleSort} disabled={!isSortAvailable('fileName', sortNarrowing)} />
+                      <SortableHeader label="利用者名" field="customerName" currentField={activeSortField} currentOrder={activeSortOrder} onClick={handleSort} disabled={!isSortAvailable('customerName', sortNarrowing)} />
+                      <SortableHeader label="事業所" field="officeName" currentField={activeSortField} currentOrder={activeSortOrder} onClick={handleSort} disabled={!isSortAvailable('officeName', sortNarrowing)} hideOnMobile />
+                      <SortableHeader label="登録日" field="processedAt" currentField={activeSortField} currentOrder={activeSortOrder} onClick={handleSort} />
+                      <SortableHeader label="書類日付" field="fileDate" currentField={activeSortField} currentOrder={activeSortOrder} onClick={handleSort} hideOnMobile />
                       {/* ページ数 (#525): xl 未満は非表示 (#424 教訓 — lg 帯 1024px は 7 列 940px + スクロールバーで限界のため列を増やさない) */}
                       <th className="hidden whitespace-nowrap px-4 py-3 text-left text-sm font-medium text-gray-700 xl:table-cell">ページ数</th>
-                      <SortableHeader label="ステータス" field="status" currentField={sortField} currentOrder={sortOrder} onClick={handleSort} />
+                      <SortableHeader label="ステータス" field="status" currentField={activeSortField} currentOrder={activeSortOrder} onClick={handleSort} disabled={!isSortAvailable('status', sortNarrowing)} />
                       <th className="px-2 py-2 text-center text-xs font-medium text-gray-700 sm:px-3 sm:py-3 sm:text-sm w-12">
                         <CheckCircle2 className="h-4 w-4 text-gray-400 inline-block" />
                       </th>
