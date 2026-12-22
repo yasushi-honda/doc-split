@@ -126,3 +126,24 @@ export function normalizeGaiji(text: string): string {
   }
   return result
 }
+
+const SINGLE_HAN = /^\p{Script=Han}$/u
+
+/** `GAIJI_MAP` のうち、漢字1字→漢字1字の組だけ(記号・囲み文字は含めない) */
+const KANJI_VARIANT_ENTRIES = Object.entries(GAIJI_MAP).filter(
+  ([from, to]) => SINGLE_HAN.test(from) && SINGLE_HAN.test(to)
+)
+
+/** 旧字体・異体字を新字体へ寄せる(表記の違いを無視した比較用。保存値には使わない) */
+export function foldKanjiVariants(text: string): string {
+  let result = text
+  for (const [variant, standard] of KANJI_VARIANT_ENTRIES) {
+    result = result.replaceAll(variant, standard)
+  }
+  return result
+}
+
+/** 旧字体の表記がありうる新字体の漢字 */
+export const KANJI_VARIANT_TARGETS: ReadonlySet<string> = new Set(
+  KANJI_VARIANT_ENTRIES.map(([, standard]) => standard)
+)
