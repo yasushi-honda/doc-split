@@ -5,8 +5,9 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, within } from '@testing-library/react'
 
-const { mutation, list, sameName } = vi.hoisted(() => {
-  const mutation = () => ({ mutateAsync: vi.fn(), isPending: false })
+const { update, mutation, list, sameName } = vi.hoisted(() => {
+  const update = vi.fn()
+  const mutation = () => ({ mutateAsync: update, isPending: false })
   const list = (data: unknown[]) => () => ({ data, isLoading: false, isError: false })
 
   const sameName = (extra: object = {}) => [
@@ -14,7 +15,7 @@ const { mutation, list, sameName } = vi.hoisted(() => {
     { id: 'b', name: '同名マスター', ...extra },
     { id: 'c', name: '別のマスター', ...extra },
   ]
-  return { mutation, list, sameName }
+  return { update, mutation, list, sameName }
 })
 
 vi.mock('@/hooks/useMasters', () => ({
@@ -42,6 +43,7 @@ vi.mock('@/hooks/useMasters', () => ({
   checkOfficeDuplicate: vi.fn(),
   DuplicateError: class extends Error {},
   ShortMasterRejectedError: class extends Error {},
+  MasterEditError: class extends Error {},
 }))
 vi.mock('@/hooks/useSettings', () => ({
   useSettings: () => ({ data: undefined, isLoading: false }),
@@ -73,5 +75,15 @@ describe('MastersPage: 同名マスターがある一覧の絞り込み', () => 
     }
     type('別の')
     expect(bodyRows()).toHaveLength(1)
+  })
+
+  it.each(['書類種別', '事業所', 'ケアマネ'])('%s: 保存に失敗したら編集画面に理由を出す', async (tab) => {
+    update.mockRejectedValueOnce(new Error('boom'))
+    render(<MastersPage />)
+    fireEvent.mouseDown(screen.getByRole('tab', { name: tab }))
+    fireEvent.click(within(bodyRows()[0]!).getAllByRole('button')[0]!)
+    fireEvent.click(screen.getByRole('button', { name: /保存|更新/ }))
+    expect((await screen.findByRole('alert')).textContent).toBe('更新に失敗しました')
+    expect(screen.queryByRole('dialog')).not.toBeNull()
   })
 })

@@ -63,6 +63,7 @@ import {
   useDeleteCareManager,
   useBulkImportCareManagersWithActions,
   DuplicateError,
+  MasterEditError,
   ShortMasterRejectedError,
   type ImportAction,
   type BulkImportResultDetailed,
@@ -70,6 +71,9 @@ import {
 import { useSettings, useUpdateSettings } from '@/hooks/useSettings'
 import { CsvImportModal } from '@/components/CsvImportModal'
 import type { CustomerCSVRow, OfficeCSVRow, CareManagerCSVRow, DocumentTypeCSVRow } from '@/lib/csvParser'
+
+const editErrorMessage = (error: unknown) =>
+  error instanceof MasterEditError ? error.message : '更新に失敗しました'
 
 // 汎用データ型
 type AnyCSVData = CustomerCSVRow | OfficeCSVRow | CareManagerCSVRow | DocumentTypeCSVRow
@@ -723,21 +727,26 @@ function DocumentTypesMaster() {
 
   const handleUpdate = async () => {
     if (!editingDoc) return
-    const savedId = await updateDocumentType.mutateAsync({
-      id: editingDoc.id!, // 一覧の取得で必ず設定される
-      originalName: editingDoc.name,
-      name: formName,
-      dateMarker: formDateMarker,
-      category: formCategory,
-      keywords: formKeywords,
-    })
-    // エイリアス差分をAPI経由で同期
-    const newAliases = formAliases.trim()
-      ? formAliases.split(/[,|]/).map(a => a.trim()).filter(a => a)
-      : []
-    await syncAliases('document', savedId, editingDoc.aliases || [], newAliases)
-    resetForm()
-    setEditingDoc(null)
+    setFormError(null)
+    try {
+      const savedId = await updateDocumentType.mutateAsync({
+        id: editingDoc.id!, // 一覧の取得で必ず設定される
+        originalName: editingDoc.name,
+        name: formName,
+        dateMarker: formDateMarker,
+        category: formCategory,
+        keywords: formKeywords,
+      })
+      // エイリアス差分をAPI経由で同期
+      const newAliases = formAliases.trim()
+        ? formAliases.split(/[,|]/).map(a => a.trim()).filter(a => a)
+        : []
+      await syncAliases('document', savedId, editingDoc.aliases || [], newAliases)
+      resetForm()
+      setEditingDoc(null)
+    } catch (error) {
+      setFormError(editErrorMessage(error))
+    }
   }
 
   const handleDelete = async () => {
@@ -747,6 +756,7 @@ function DocumentTypesMaster() {
   }
 
   const openEdit = (doc: DocumentMaster) => {
+    setFormError(null)
     setFormName(doc.name)
     setFormDateMarker(doc.dateMarker ?? '')
     setFormCategory(doc.category ?? '')
@@ -961,6 +971,11 @@ function DocumentTypesMaster() {
               <DialogTitle>書類種別編集</DialogTitle>
             </DialogHeader>
             <div className="space-y-4 py-4">
+              {formError && (
+                <div role="alert" className="text-sm text-red-600 bg-red-50 p-3 rounded-md">
+                  {formError}
+                </div>
+              )}
               <div className="space-y-2">
                 <Label>書類名</Label>
                 <Input
@@ -1143,20 +1158,25 @@ function OfficesMaster() {
 
   const handleUpdate = async () => {
     if (!editingOffice) return
-    const savedId = await updateOffice.mutateAsync({
-      id: editingOffice.id,
-      originalName: editingOffice.name,
-      name: formName,
-      shortName: formShortName,
-      notes: formNotes.trim(), // 空文字は「消去」
-    })
-    // エイリアス差分をAPI経由で同期
-    const newAliases = formAliases.trim()
-      ? formAliases.split(/[,|]/).map(a => a.trim()).filter(a => a)
-      : []
-    await syncAliases('office', savedId, editingOffice.aliases || [], newAliases)
-    resetForm()
-    setEditingOffice(null)
+    setFormError(null)
+    try {
+      const savedId = await updateOffice.mutateAsync({
+        id: editingOffice.id,
+        originalName: editingOffice.name,
+        name: formName,
+        shortName: formShortName,
+        notes: formNotes.trim(), // 空文字は「消去」
+      })
+      // エイリアス差分をAPI経由で同期
+      const newAliases = formAliases.trim()
+        ? formAliases.split(/[,|]/).map(a => a.trim()).filter(a => a)
+        : []
+      await syncAliases('office', savedId, editingOffice.aliases || [], newAliases)
+      resetForm()
+      setEditingOffice(null)
+    } catch (error) {
+      setFormError(editErrorMessage(error))
+    }
   }
 
   const handleDelete = async () => {
@@ -1166,6 +1186,7 @@ function OfficesMaster() {
   }
 
   const openEdit = (office: OfficeMaster) => {
+    setFormError(null)
     setFormName(office.name)
     setFormShortName(office.shortName || '')
     setFormNotes(office.notes || '')
@@ -1403,6 +1424,11 @@ function OfficesMaster() {
               <DialogTitle>事業所編集</DialogTitle>
             </DialogHeader>
             <div className="space-y-4 py-4">
+              {formError && (
+                <div role="alert" className="text-sm text-red-600 bg-red-50 p-3 rounded-md">
+                  {formError}
+                </div>
+              )}
               <div className="space-y-2">
                 <Label>事業所名</Label>
                 <Input
@@ -1536,14 +1562,19 @@ function CareManagersMaster() {
 
   const handleUpdate = async () => {
     if (!editingCM) return
-    await updateCareManager.mutateAsync({
-      id: editingCM.id!, // 一覧の取得で必ず設定される
-      originalName: editingCM.name,
-      name: formName,
-      email: formEmail.trim(), // 空文字は「消去」
-    })
-    resetForm()
-    setEditingCM(null)
+    setFormError(null)
+    try {
+      await updateCareManager.mutateAsync({
+        id: editingCM.id!, // 一覧の取得で必ず設定される
+        originalName: editingCM.name,
+        name: formName,
+        email: formEmail.trim(), // 空文字は「消去」
+      })
+      resetForm()
+      setEditingCM(null)
+    } catch (error) {
+      setFormError(editErrorMessage(error))
+    }
   }
 
   const handleDelete = async () => {
@@ -1553,6 +1584,7 @@ function CareManagersMaster() {
   }
 
   const openEdit = (cm: CareManagerMaster) => {
+    setFormError(null)
     setFormName(cm.name)
     setFormEmail(cm.email || '')
     setEditingCM(cm)
@@ -1721,6 +1753,11 @@ function CareManagersMaster() {
               <DialogTitle>ケアマネジャー編集</DialogTitle>
             </DialogHeader>
             <div className="space-y-4 py-4">
+              {formError && (
+                <div role="alert" className="text-sm text-red-600 bg-red-50 p-3 rounded-md">
+                  {formError}
+                </div>
+              )}
               <div className="space-y-2">
                 <Label>ケアマネジャー名</Label>
                 <Input

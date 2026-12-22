@@ -14,6 +14,7 @@ const fs = vi.hoisted(() => ({
   getDoc: vi.fn(),
   txSet: vi.fn(),
   txDelete: vi.fn(),
+  getDocs: vi.fn(),
 }))
 
 vi.mock('firebase/firestore', async () => ({
@@ -25,6 +26,7 @@ vi.mock('firebase/firestore', async () => ({
   setDoc: fs.setDoc,
   deleteDoc: fs.deleteDoc,
   getDoc: fs.getDoc,
+  getDocs: fs.getDocs,
   runTransaction: (_db: unknown, fn: (tx: unknown) => unknown) =>
     fn({ get: fs.getDoc, set: fs.txSet, delete: fs.txDelete }),
 }))
@@ -61,7 +63,10 @@ const cases = [
 ] as const
 
 describe.each(cases)('%sの編集・削除', (_label, useUpdate, useDelete, extra) => {
-  beforeEach(() => vi.clearAllMocks())
+  beforeEach(() => {
+    vi.resetAllMocks()
+    fs.getDocs.mockResolvedValue({ docs: [] })
+  })
 
   it('削除は指定したIDのドキュメントを消す', async () => {
     await run(useDelete, 'second-id')
@@ -79,37 +84,58 @@ describe.each(cases)('%sの編集・削除', (_label, useUpdate, useDelete, extr
 
   it('名前を変える編集は、項目を引き継いで移し替える', async () => {
     fs.getDoc.mockImplementation(async (ref: { id: string }) =>
-      snapshot(ref.id === 'old-id' ? existing : undefined),
+      snapshot(ref.id === '旧名' ? existing : undefined),
     )
-    const id = await run(useUpdate, { id: 'old-id', originalName: '旧名', name: '新名', ...extra })
+    const id = await run(useUpdate, { id: '旧名', originalName: '旧名', name: '新名', ...extra })
     expect(id).toBe('新名')
     expect(fs.txSet).toHaveBeenCalledWith(
       { id: '新名' },
-      expect.objectContaining({ name: '新名', aliases: ['別表記'], isDuplicate: true }),
+      expect.objectContaining({ name: '新名', aliases: ['別表記'] }),
     )
-    expect(fs.txDelete).toHaveBeenCalledWith({ id: 'old-id' })
+    expect(fs.txDelete).toHaveBeenCalledWith({ id: '旧名' })
   })
 
   it('本体の id 項目は移し替え先に合わせる', async () => {
     fs.getDoc.mockImplementation(async (ref: { id: string }) =>
-      snapshot(ref.id === 'old-id' ? { ...existing, id: 'old-id' } : undefined),
+      snapshot(ref.id === '旧名' ? { ...existing, id: '旧名' } : undefined),
     )
-    await run(useUpdate, { id: 'old-id', originalName: '旧名', name: '新名', ...extra })
+    await run(useUpdate, { id: '旧名', originalName: '旧名', name: '新名', ...extra })
     expect(fs.txSet.mock.calls[0]![1]).toHaveProperty('id', '新名')
   })
 
   it('移し替え元が既に無ければ、何も作らずに失敗する', async () => {
     fs.getDoc.mockResolvedValue(snapshot(undefined))
     await expect(
-      run(useUpdate, { id: 'gone-id', originalName: '旧名', name: '新名', ...extra }),
+      run(useUpdate, { id: '旧名', originalName: '旧名', name: '新名', ...extra }),
     ).rejects.toThrow('再読み込み')
     expect(fs.txSet).not.toHaveBeenCalled()
   })
 
-  it('移し替え先のIDが使用中なら、上書きせず別のIDにする', async () => {
+  it('移し替え先が使用中なら、何も書かずに失敗する', async () => {
     fs.getDoc.mockResolvedValue(snapshot(existing))
-    const id = await run(useUpdate, { id: 'old-id', originalName: '旧名', name: '新名', ...extra })
-    expect(id).toBe('auto-id')
-    expect(fs.txSet).toHaveBeenCalledWith({ id: 'auto-id' }, expect.any(Object))
+    await expect(
+      run(useUpdate, { id: '旧名', originalName: '旧名', name: '新名', ...extra }),
+    ).rejects.toThrow('既に登録されています')
+    expect(fs.txSet).not.toHaveBeenCalled()
+  })
+
+  it('自動採番IDの行は、名前を変えてもIDを変えない', async () => {
+    const id = await run(useUpdate, { id: 'auto-row', originalName: '旧名', name: '新名', ...extra })
+    expect(id).toBe('auto-row')
+    expect(fs.updateDoc).toHaveBeenCalledWith({ id: 'auto-row' }, expect.objectContaining({ name: '新名' }))
+    expect(fs.deleteDoc).not.toHaveBeenCalled()
+    expect(fs.txDelete).not.toHaveBeenCalled()
+  })
+})
+
+describe('事業所の名前変更と重複フラグ', () => {
+  it.each([
+    ['同名が他にあれば立てる', [{ id: 'other', data: () => ({ name: '新名' }) }], true],
+    ['同名が無ければ下ろす', [], false],
+  ])('%s', async (_label, docs, expected) => {
+    vi.resetAllMocks()
+    fs.getDocs.mockResolvedValue({ docs })
+    await run(useUpdateOffice, { id: 'auto-row', originalName: '旧名', name: '新名' })
+    expect(fs.updateDoc.mock.calls[0]![1]).toHaveProperty('isDuplicate', expected)
   })
 })
