@@ -21,7 +21,7 @@ export interface AuditDocument {
 const nameKey = (value: unknown): string =>
   typeof value === 'string' ? foldKanjiVariants(stripInternalSpaces(value)) : '';
 
-/** 別表記のうち、旧字体の違いだけで現在名と一致するもの(=元の表記の候補) */
+/** 別表記のうち、新字体へ寄せると現在の保存名になるもの(=元の表記の候補) */
 function variantAliases(master: AuditMaster): string[] {
   const { name, aliases } = master;
   if (typeof name !== 'string' || !Array.isArray(aliases)) return [];
@@ -29,7 +29,7 @@ function variantAliases(master: AuditMaster): string[] {
   const found = aliases
     .filter((a): a is string => typeof a === 'string')
     .map(stripInternalSpaces)
-    .filter((a) => a !== own && foldKanjiVariants(a) === foldKanjiVariants(own));
+    .filter((a) => a !== own && foldKanjiVariants(a) === own);
   return [...new Set(found)];
 }
 
@@ -63,8 +63,7 @@ export function auditCustomerOfficialName(masters: AuditMaster[], documents: Aud
     const matches = hasId
       ? [document.customerId as string]
       : (mastersByKey.get(nameKey(document.customerName)) ?? []);
-    const owner = matches.find((id) => candidateIds.has(id));
-    if (!owner) continue;
+    if (!matches.some((id) => candidateIds.has(id))) continue;
 
     total++;
     if (!hasId) {
@@ -73,9 +72,11 @@ export function auditCustomerOfficialName(masters: AuditMaster[], documents: Aud
     }
     if (document.driveFileId) {
       driveExported++;
-      const set = careManagersByCustomer.get(owner) ?? new Set<string>();
-      set.add(typeof document.careManager === 'string' ? document.careManager : '');
-      careManagersByCustomer.set(owner, set);
+      // 同名で利用者を特定できない書類は、利用者単位の件数に入れない
+      if (matches.length !== 1) continue;
+      const set = careManagersByCustomer.get(matches[0]!) ?? new Set<string>();
+      set.add(typeof document.careManager === 'string' ? stripInternalSpaces(document.careManager) : '');
+      careManagersByCustomer.set(matches[0]!, set);
     }
   }
 
@@ -102,13 +103,25 @@ export function auditCustomerOfficialName(masters: AuditMaster[], documents: Aud
   };
 }
 
+const SEGMENT_TYPES = new Set(['fixed', 'careManager', 'customer', 'documentCategory', 'date']);
+const FURIGANA_FALLBACKS = new Set(['stop', 'useNameInitial']);
+
+/** 設定値は検証されずに保存されうるため、既知の値だけを出す */
+const known = (value: unknown, allowed: ReadonlySet<string>): string =>
+  typeof value === 'string' && allowed.has(value) ? value : 'invalid';
+
 export function summarizeDriveSettings(
-  drive: { template?: Array<{ type: string; value?: unknown }>; furiganaFallback?: string } & Record<string, unknown>,
+  drive: Record<string, unknown>,
   features: Record<string, unknown>,
 ) {
+  const { template, furiganaFallback } = drive;
   return {
-    templateSegmentTypes: (drive.template ?? []).map((segment) => segment.type),
-    furiganaFallback: drive.furiganaFallback ?? 'stop',
+    templateSegmentTypes: Array.isArray(template)
+      ? template.map((segment) => known((segment as { type?: unknown } | null)?.type, SEGMENT_TYPES))
+      : template === undefined
+        ? []
+        : ['invalid'],
+    furiganaFallback: known(furiganaFallback ?? 'stop', FURIGANA_FALLBACKS),
     driveExport: features.driveExport === true,
     driveFolderClaimRead: features.driveFolderClaimRead === true,
   };

@@ -63,3 +63,41 @@ test('Drive設定は階層の種類と挙動だけを出し、固定文字列は
     driveFolderClaimRead: false,
   });
 });
+
+test('同名で特定できない書類は、利用者単位の件数に入れない', () => {
+  const r = auditCustomerOfficialName(
+    [{ id: 'a', name: '沢田花子' }, { id: 'b', name: '沢田 花子' }],
+    [{ customerName: '沢田花子', driveFileId: 'f' }],
+  );
+  assert.equal(r.documentsOfCandidates.driveExported, 1);
+  assert.equal(r.documentsOfCandidates.customersExported, 0);
+});
+
+test('保存名がすでに旧字体なら、新字体の別表記は回収候補にしない', () => {
+  const r = auditCustomerOfficialName([{ id: 'a', name: '渡邉一郎', aliases: ['渡辺一郎'] }], []);
+  assert.equal(r.customers.recoverableFromAlias, 0);
+});
+
+test('担当ケアマネ名の空白違いは同じ担当とみなす', () => {
+  const r = auditCustomerOfficialName(
+    [{ id: 'a', name: '沢田花子' }],
+    [
+      { customerId: 'a', careManager: '田中 一', driveFileId: 'f1' },
+      { customerId: 'a', careManager: '田中一', driveFileId: 'f2' },
+    ],
+  );
+  assert.equal(r.documentsOfCandidates.customersExportedUnderMultipleCareManagers, 0);
+});
+
+test('Drive設定が想定外の形でも、値をそのまま出さない', () => {
+  assert.deepEqual(
+    summarizeDriveSettings({ template: [{ type: '秘密' }, null], furiganaFallback: '秘密' }, {}),
+    {
+      templateSegmentTypes: ['invalid', 'invalid'],
+      furiganaFallback: 'invalid',
+      driveExport: false,
+      driveFolderClaimRead: false,
+    },
+  );
+  assert.deepEqual(summarizeDriveSettings({ template: '秘密' }, {}).templateSegmentTypes, ['invalid']);
+});
