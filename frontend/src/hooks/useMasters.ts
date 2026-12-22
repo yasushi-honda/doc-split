@@ -14,6 +14,7 @@ import {
   setDoc,
   deleteDoc,
   updateDoc,
+  writeBatch,
   serverTimestamp,
   type QuerySnapshot,
   type DocumentData,
@@ -408,6 +409,7 @@ function normalizeKeywords(value: unknown): string[] {
 async function fetchDocumentTypes(): Promise<DocumentMaster[]> {
   const snapshot = await getDocs(collection(db, COLLECTION_PATHS.documents))
   return snapshot.docs.map((doc) => ({
+    id: doc.id,
     name: doc.data().name as string,
     // #338: shared 側の optional と整合させる honesty cast。silent force cast 禁止。
     dateMarker: doc.data().dateMarker as string | undefined,
@@ -459,6 +461,7 @@ export function useAddDocumentType() {
 }
 
 interface UpdateDocumentTypeParams {
+  id: string
   originalName: string
   name: string
   dateMarker: string
@@ -466,18 +469,48 @@ interface UpdateDocumentTypeParams {
   keywords?: string // セミコロン区切りの文字列
 }
 
-async function updateDocumentType(params: UpdateDocumentTypeParams): Promise<void> {
-  // 名前が変わった場合は削除して再作成
-  if (params.originalName !== params.name) {
-    await deleteDoc(doc(db, COLLECTION_PATHS.documents, params.originalName))
+/**
+ * 名前を変えない編集は対象IDを部分更新し、名前を変える編集は項目を引き継いで移し替える。
+ * 対象は必ずIDで指定する(同名の2件目は自動採番IDのため、名前をIDとみなすと別の行が変わる)。
+ * 戻り値は編集後のドキュメントID。
+ */
+async function saveMasterEdit(
+  path: string,
+  id: string,
+  renamedTo: string | null,
+  data: DocumentData
+): Promise<string> {
+  const currentRef = doc(db, path, id)
+  if (renamedTo === null) {
+    await updateDoc(currentRef, data)
+    return id
   }
-  const docRef = doc(db, COLLECTION_PATHS.documents, params.name)
-  await setDoc(docRef, {
-    name: params.name,
-    dateMarker: params.dateMarker,
-    category: params.category,
-    keywords: normalizeKeywords(params.keywords),
-  })
+  const current = await getDoc(currentRef)
+  const namedRef = doc(db, path, renamedTo)
+  // 移し替え先が使用中なら上書きせず、自動採番IDにする
+  const targetRef = (await getDoc(namedRef)).exists() ? doc(collection(db, path)) : namedRef
+  const batch = writeBatch(db)
+  const carried: DocumentData = { ...current.data(), ...data }
+  // 本体に id を持つドキュメント(ケアマネ)は、移し替え先のIDに合わせる
+  if ('id' in carried) carried.id = targetRef.id
+  batch.set(targetRef, carried)
+  batch.delete(currentRef)
+  await batch.commit()
+  return targetRef.id
+}
+
+async function updateDocumentType(params: UpdateDocumentTypeParams): Promise<string> {
+  return saveMasterEdit(
+    COLLECTION_PATHS.documents,
+    params.id,
+    params.originalName !== params.name ? params.name : null,
+    {
+      name: params.name,
+      dateMarker: params.dateMarker,
+      category: params.category,
+      keywords: normalizeKeywords(params.keywords),
+    }
+  )
 }
 
 export function useUpdateDocumentType() {
@@ -490,8 +523,8 @@ export function useUpdateDocumentType() {
   })
 }
 
-async function deleteDocumentType(name: string): Promise<void> {
-  await deleteDoc(doc(db, COLLECTION_PATHS.documents, name))
+async function deleteDocumentType(id: string): Promise<void> {
+  await deleteDoc(doc(db, COLLECTION_PATHS.documents, id))
 }
 
 // ============================================
@@ -712,8 +745,8 @@ export function useAddOffice() {
   })
 }
 
-async function deleteOffice(name: string): Promise<void> {
-  await deleteDoc(doc(db, COLLECTION_PATHS.offices, name))
+async function deleteOffice(id: string): Promise<void> {
+  await deleteDoc(doc(db, COLLECTION_PATHS.offices, id))
 }
 
 export function useDeleteOffice() {
@@ -727,31 +760,29 @@ export function useDeleteOffice() {
 }
 
 interface UpdateOfficeParams {
+  id: string
   originalName: string
   name: string
   shortName?: string
   notes?: string
 }
 
-async function updateOffice(params: UpdateOfficeParams): Promise<void> {
+async function updateOffice(params: UpdateOfficeParams): Promise<string> {
   const normalizedName = normalizeName(params.name)
-  const normalizedShortName = params.shortName ? normalizeName(params.shortName) : ''
-
-  // 名前が変わった場合は削除して再作成
-  if (params.originalName !== normalizedName) {
-    await deleteDoc(doc(db, COLLECTION_PATHS.offices, params.originalName))
-  }
-
-  const docRef = doc(db, COLLECTION_PATHS.offices, normalizedName)
-  const data: Record<string, unknown> = {
+  const data: DocumentData = {
     name: normalizedName,
-    shortName: normalizedShortName,
+    shortName: params.shortName ? normalizeName(params.shortName) : '',
   }
   // notes は空文字の場合も保存（削除のため）
   if (params.notes !== undefined) {
     data.notes = params.notes || null
   }
-  await setDoc(docRef, data)
+  return saveMasterEdit(
+    COLLECTION_PATHS.offices,
+    params.id,
+    params.originalName !== normalizedName ? normalizedName : null,
+    data
+  )
 }
 
 export function useUpdateOffice() {
@@ -893,8 +924,8 @@ export function useAddCareManager() {
   })
 }
 
-async function deleteCareManager(name: string): Promise<void> {
-  await deleteDoc(doc(db, COLLECTION_PATHS.caremanagers, name))
+async function deleteCareManager(id: string): Promise<void> {
+  await deleteDoc(doc(db, COLLECTION_PATHS.caremanagers, id))
 }
 
 export function useDeleteCareManager() {
@@ -908,28 +939,24 @@ export function useDeleteCareManager() {
 }
 
 interface UpdateCareManagerParams {
+  id: string
   originalName: string
   name: string
   email?: string
 }
 
-async function updateCareManager(params: UpdateCareManagerParams): Promise<void> {
+async function updateCareManager(params: UpdateCareManagerParams): Promise<string> {
   const normalizedName = normalizeName(params.name)
-
-  // 名前が変わった場合は削除して再作成
-  if (params.originalName !== normalizedName) {
-    await deleteDoc(doc(db, COLLECTION_PATHS.caremanagers, params.originalName))
-  }
-
-  const docRef = doc(db, COLLECTION_PATHS.caremanagers, normalizedName)
-  const data: Record<string, unknown> = {
-    id: docRef.id,
-    name: normalizedName,
-  }
+  const data: DocumentData = { name: normalizedName }
   if (params.email !== undefined) {
     data.email = params.email || null // 空文字の場合はnullに
   }
-  await setDoc(docRef, data, { merge: true })
+  return saveMasterEdit(
+    COLLECTION_PATHS.caremanagers,
+    params.id,
+    params.originalName !== normalizedName ? normalizedName : null,
+    data
+  )
 }
 
 export function useUpdateCareManager() {

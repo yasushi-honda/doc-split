@@ -723,25 +723,26 @@ function DocumentTypesMaster() {
 
   const handleUpdate = async () => {
     if (!editingDoc) return
-    await updateDocumentType.mutateAsync({
+    const savedId = await updateDocumentType.mutateAsync({
+      id: editingDoc.id!, // 一覧の取得で必ず設定される
       originalName: editingDoc.name,
       name: formName,
       dateMarker: formDateMarker,
       category: formCategory,
       keywords: formKeywords,
     })
-    // エイリアス差分をAPI経由で同期（書類種別はnameがID）
+    // エイリアス差分をAPI経由で同期
     const newAliases = formAliases.trim()
       ? formAliases.split(/[,|]/).map(a => a.trim()).filter(a => a)
       : []
-    await syncAliases('document', editingDoc.name, editingDoc.aliases || [], newAliases)
+    await syncAliases('document', savedId, editingDoc.aliases || [], newAliases)
     resetForm()
     setEditingDoc(null)
   }
 
   const handleDelete = async () => {
     if (!deleteTarget) return
-    await deleteDocumentType.mutateAsync(deleteTarget.name)
+    await deleteDocumentType.mutateAsync(deleteTarget.id!)
     setDeleteTarget(null)
   }
 
@@ -832,7 +833,7 @@ function DocumentTypesMaster() {
                 </TableRow>
               ) : (
                 filteredDocs?.map((doc) => (
-                  <TableRow key={doc.name}>
+                  <TableRow key={doc.id}>
                     <TableCell className="font-medium">{doc.name}</TableCell>
                     <TableCell>{doc.dateMarker || '-'}</TableCell>
                     <TableCell>
@@ -1142,7 +1143,8 @@ function OfficesMaster() {
 
   const handleUpdate = async () => {
     if (!editingOffice) return
-    await updateOffice.mutateAsync({
+    const savedId = await updateOffice.mutateAsync({
+      id: editingOffice.id,
       originalName: editingOffice.name,
       name: formName,
       shortName: formShortName,
@@ -1152,14 +1154,14 @@ function OfficesMaster() {
     const newAliases = formAliases.trim()
       ? formAliases.split(/[,|]/).map(a => a.trim()).filter(a => a)
       : []
-    await syncAliases('office', editingOffice.id, editingOffice.aliases || [], newAliases)
+    await syncAliases('office', savedId, editingOffice.aliases || [], newAliases)
     resetForm()
     setEditingOffice(null)
   }
 
   const handleDelete = async () => {
     if (!deleteTarget) return
-    await deleteOffice.mutateAsync(deleteTarget.name)
+    await deleteOffice.mutateAsync(deleteTarget.id)
     setDeleteTarget(null)
   }
 
@@ -1272,7 +1274,7 @@ function OfficesMaster() {
                 </TableRow>
               ) : (
                 filteredOffices?.map((office) => (
-                  <TableRow key={office.name}>
+                  <TableRow key={office.id}>
                     <TableCell className="font-medium">{office.name}</TableCell>
                     <TableCell>{office.shortName || '-'}</TableCell>
                     <TableCell className="max-w-[200px]">
@@ -1535,6 +1537,7 @@ function CareManagersMaster() {
   const handleUpdate = async () => {
     if (!editingCM) return
     await updateCareManager.mutateAsync({
+      id: editingCM.id,
       originalName: editingCM.name,
       name: formName,
       email: formEmail.trim() || undefined,
@@ -1545,7 +1548,7 @@ function CareManagersMaster() {
 
   const handleDelete = async () => {
     if (!deleteTarget) return
-    await deleteCareManager.mutateAsync(deleteTarget.name)
+    await deleteCareManager.mutateAsync(deleteTarget.id)
     setDeleteTarget(null)
   }
 
@@ -1640,7 +1643,7 @@ function CareManagersMaster() {
                 </TableRow>
               ) : (
                 filteredCMs?.map((cm) => (
-                  <TableRow key={cm.name}>
+                  <TableRow key={cm.id}>
                     <TableCell className="font-medium">{cm.name}</TableCell>
                     <TableCell className="text-gray-500">{cm.email || '-'}</TableCell>
                     <TableCell>

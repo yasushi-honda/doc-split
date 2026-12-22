@@ -1,0 +1,108 @@
+/**
+ * 書類種別・事業所・ケアマネの編集/削除は、名前ではなくドキュメントIDで対象を指定する
+ * (同名の2件目を操作したときに1件目が変わらないこと、対象外フィールドが不変なことを確認する)
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { createElement, type ReactNode } from 'react'
+import { renderHook, act } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+
+const fs = vi.hoisted(() => ({
+  updateDoc: vi.fn(),
+  setDoc: vi.fn(),
+  deleteDoc: vi.fn(),
+  getDoc: vi.fn(),
+  batchSet: vi.fn(),
+  batchDelete: vi.fn(),
+  batchCommit: vi.fn(),
+}))
+
+vi.mock('firebase/firestore', async () => ({
+  ...(await vi.importActual('firebase/firestore')),
+  // doc(db, path, id) はID指定、doc(collection) は自動採番
+  doc: (...args: unknown[]) => ({ id: args.length === 3 ? (args[2] as string) : 'auto-id' }),
+  collection: () => ({}),
+  updateDoc: fs.updateDoc,
+  setDoc: fs.setDoc,
+  deleteDoc: fs.deleteDoc,
+  getDoc: fs.getDoc,
+  writeBatch: () => ({ set: fs.batchSet, delete: fs.batchDelete, commit: fs.batchCommit }),
+}))
+vi.mock('@/lib/firebase', () => ({ db: {} }))
+
+import {
+  useUpdateOffice,
+  useDeleteOffice,
+  useUpdateDocumentType,
+  useDeleteDocumentType,
+  useUpdateCareManager,
+  useDeleteCareManager,
+} from '../useMasters'
+
+const wrapper = ({ children }: { children: ReactNode }) =>
+  createElement(QueryClientProvider, { client: new QueryClient() }, children)
+
+async function run(useHook: () => { mutateAsync: (v: never) => Promise<unknown> }, params: unknown) {
+  const { result } = renderHook(useHook, { wrapper })
+  let returned: unknown
+  await act(async () => {
+    returned = await result.current.mutateAsync(params as never)
+  })
+  return returned
+}
+
+const existing = { name: '旧名', aliases: ['別表記'], isDuplicate: true }
+const snapshot = (data?: object) => ({ exists: () => !!data, data: () => data })
+
+const cases = [
+  ['事業所', useUpdateOffice, useDeleteOffice, { shortName: '略' }],
+  ['書類種別', useUpdateDocumentType, useDeleteDocumentType, { dateMarker: '', category: '', keywords: '' }],
+  ['ケアマネ', useUpdateCareManager, useDeleteCareManager, {}],
+] as const
+
+describe.each(cases)('%sの編集・削除', (_label, useUpdate, useDelete, extra) => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('削除は指定したIDのドキュメントを消す', async () => {
+    await run(useDelete, 'second-id')
+    expect(fs.deleteDoc).toHaveBeenCalledWith({ id: 'second-id' })
+  })
+
+  it('名前を変えない編集は、そのIDを部分更新する', async () => {
+    const id = await run(useUpdate, { id: 'second-id', originalName: '旧名', name: '旧名', ...extra })
+    expect(id).toBe('second-id')
+    expect(fs.updateDoc).toHaveBeenCalledWith({ id: 'second-id' }, expect.any(Object))
+    expect(fs.updateDoc.mock.calls[0]![1]).not.toHaveProperty('aliases')
+    expect(fs.setDoc).not.toHaveBeenCalled()
+    expect(fs.deleteDoc).not.toHaveBeenCalled()
+  })
+
+  it('名前を変える編集は、項目を引き継いで移し替える', async () => {
+    fs.getDoc.mockImplementation(async (ref: { id: string }) =>
+      snapshot(ref.id === 'old-id' ? existing : undefined),
+    )
+    const id = await run(useUpdate, { id: 'old-id', originalName: '旧名', name: '新名', ...extra })
+    expect(id).toBe('新名')
+    expect(fs.batchSet).toHaveBeenCalledWith(
+      { id: '新名' },
+      expect.objectContaining({ name: '新名', aliases: ['別表記'], isDuplicate: true }),
+    )
+    expect(fs.batchDelete).toHaveBeenCalledWith({ id: 'old-id' })
+    expect(fs.batchCommit).toHaveBeenCalledTimes(1)
+  })
+
+  it('本体の id 項目は移し替え先に合わせる', async () => {
+    fs.getDoc.mockImplementation(async (ref: { id: string }) =>
+      snapshot(ref.id === 'old-id' ? { ...existing, id: 'old-id' } : undefined),
+    )
+    await run(useUpdate, { id: 'old-id', originalName: '旧名', name: '新名', ...extra })
+    expect(fs.batchSet.mock.calls[0]![1]).toHaveProperty('id', '新名')
+  })
+
+  it('移し替え先のIDが使用中なら、上書きせず別のIDにする', async () => {
+    fs.getDoc.mockResolvedValue(snapshot(existing))
+    const id = await run(useUpdate, { id: 'old-id', originalName: '旧名', name: '新名', ...extra })
+    expect(id).toBe('auto-id')
+    expect(fs.batchSet).toHaveBeenCalledWith({ id: 'auto-id' }, expect.any(Object))
+  })
+})
