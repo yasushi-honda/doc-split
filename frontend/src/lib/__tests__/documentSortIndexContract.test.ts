@@ -34,3 +34,19 @@ describe('書類一覧の日付並べ替え用インデックス', () => {
     }
   }
 })
+
+// 画面で並べ替えできる組み合わせが依存する、既存のインデックス
+describe('書類一覧の並べ替えが依存する既存インデックス', () => {
+  const required = [
+    ...['status', 'documentType', 'careManager'].flatMap((equality) =>
+      ['processedAt', 'fileDate'].map((sort) => [equality, sort])
+    ),
+    ...['fileName', 'customerName', 'officeName'].map((sort) => ['status', sort]),
+  ]
+  for (const [equality, sort] of required) {
+    for (const order of ['ASCENDING', 'DESCENDING']) {
+      const key = `${equality}:ASCENDING,${sort}:${order}`
+      it(key, () => expect(defined.has(key)).toBe(true))
+    }
+  }
+})
