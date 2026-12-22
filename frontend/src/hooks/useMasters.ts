@@ -16,12 +16,14 @@ import {
   updateDoc,
   runTransaction,
   serverTimestamp,
+  deleteField,
   type QuerySnapshot,
   type DocumentData,
 } from 'firebase/firestore'
 import { db } from '@/lib/firebase'
 import { normalizeName } from '@/lib/textNormalizer'
 import { mergeOriginalNotationAlias } from '@/lib/originalNotationAlias'
+import { cleanOfficialName, deriveOfficialName, furiganaKey, type OfficialNameUpdate } from '@/lib/officialName'
 import type {
   CustomerMaster,
   DocumentMaster,
@@ -79,6 +81,7 @@ function mapCustomerMastersSnapshot(snapshot: QuerySnapshot<DocumentData>): Cust
     careManagerName: doc.data().careManagerName as string | undefined,
     notes: doc.data().notes as string | undefined,
     aliases: doc.data().aliases as string[] | undefined,
+    officialName: (doc.data().officialName || undefined) as string | undefined,
     isContractEnded: doc.data().isContractEnded as boolean | undefined,
   }))
 }
@@ -184,6 +187,7 @@ interface AddCustomerParams {
   isDuplicate?: boolean
   careManagerName?: string
   notes?: string
+  officialName?: string // 正式表記の欄の入力。空なら名前の入力から導出する
   force?: boolean // 同名が存在しても強制追加
 }
 
@@ -219,6 +223,13 @@ async function addCustomer(params: AddCustomerParams): Promise<string> {
   if (params.notes) {
     data.notes = params.notes
   }
+  const typed = cleanOfficialName(params.officialName)
+  const officialName = typed
+    ? typed === normalizedName ? undefined : typed
+    : deriveOfficialName(params.name, normalizedName)
+  if (officialName) {
+    data.officialName = officialName
+  }
   await setDoc(docRef, data)
   return docRef.id
 }
@@ -241,6 +252,7 @@ interface UpdateCustomerParams {
   careManagerName?: string
   notes?: string
   isContractEnded?: boolean
+  officialNameUpdate?: OfficialNameUpdate // 未指定・keepは正式表記を変えない
 }
 
 async function updateCustomer(params: UpdateCustomerParams): Promise<void> {
@@ -261,6 +273,11 @@ async function updateCustomer(params: UpdateCustomerParams): Promise<void> {
   // isContractEnded は undefined の場合は送信しない（部分更新の対象外フィールドを変更しない、Issue #1033）
   if (params.isContractEnded !== undefined) {
     data.isContractEnded = params.isContractEnded
+  }
+  if (params.officialNameUpdate?.type === 'set') {
+    data.officialName = params.officialNameUpdate.value
+  } else if (params.officialNameUpdate?.type === 'clear') {
+    data.officialName = deleteField()
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   await updateDoc(docRef, data as any)
@@ -1078,6 +1095,8 @@ export interface BulkImportResultDetailed {
   skipped: number
   skippedNames: string[]
   failedNames: string[]
+  /** 正式表記を書けなかった行のCSVの名前(利用者のみ。書込み時点の保存名と合わない場合) */
+  officialNameRejected?: string[]
 }
 
 /**
@@ -1152,19 +1171,34 @@ export async function checkCareManagerDuplicatesWithDetails(
 }
 
 // --- 顧客の重複チェック（詳細付き） ---
+/** 名前は一致しないがフリガナが同じ既存利用者(字が違う同じ方の可能性) */
+export interface PossibleSamePerson {
+  id: string
+  name: string
+  officialName: string
+}
+
+export type CustomerDuplicateCheckResult = DuplicateCheckResultWithDetails<{ name: string; furigana: string; careManagerName?: string; notes?: string; aliases?: string; id?: string; originalName?: string; officialName?: string }> & {
+  /** 同名の既存に、フリガナの読みが同じ人がいるか */
+  sameReadingExisting?: boolean
+  possibleSamePerson?: PossibleSamePerson[]
+}
+
 // Issue #1036: notes・aliases列を追加
 export async function checkCustomerDuplicatesWithDetails(
   items: { name: string; furigana: string; careManagerName?: string; notes?: string; aliases?: string }[]
-): Promise<DuplicateCheckResultWithDetails<{ name: string; furigana: string; careManagerName?: string; notes?: string; aliases?: string; id?: string; originalName?: string }>[]> {
+): Promise<CustomerDuplicateCheckResult[]> {
   const snapshot = await getDocs(collection(db, COLLECTION_PATHS.customers))
-  type ExistingCustomer = { name: string; furigana: string; careManagerName?: string; notes?: string; aliases?: string; id: string }
+  type ExistingCustomer = { name: string; furigana: string; careManagerName?: string; notes?: string; aliases?: string; id: string; officialName: string }
   // 同名の既存は全件を保持する(氏名キーで1件に畳むと、最後の1件だけが照合対象になり、すでにいる人の行でも
   // 完全一致にならず、同名が複数あるときの既定(追加)で二重登録されうる)
   const existingByName = new Map<string, ExistingCustomer[]>()
+  const existingByReading = new Map<string, PossibleSamePerson[]>()
 
   snapshot.docs.forEach(d => {
     const data = d.data()
     const list = existingByName.get(data.name) ?? []
+    const officialName: string = data.officialName || ''
     list.push({
       name: data.name,
       furigana: data.furigana || '',
@@ -1172,8 +1206,13 @@ export async function checkCustomerDuplicatesWithDetails(
       notes: data.notes || '',
       aliases: Array.isArray(data.aliases) ? data.aliases.join('|') : '',
       id: d.id,
+      officialName,
     })
     existingByName.set(data.name, list)
+    const reading = furiganaKey(data.furigana)
+    if (reading) {
+      existingByReading.set(reading, [...(existingByReading.get(reading) ?? []), { id: d.id, name: data.name, officialName }])
+    }
   })
 
   return items.map(item => {
@@ -1194,11 +1233,14 @@ export async function checkCustomerDuplicatesWithDetails(
     }
     const candidates = existingByName.get(normalizedName) ?? []
     const existing = pickBestExistingForCsvRow(candidates, csvData, ['furigana', 'careManagerName', 'notes', 'aliases'])
+    const reading = furiganaKey(item.furigana)
     return {
       csvData,
       existingData: existing || null,
       isDuplicate: !!existing,
       sameNameExistingCount: candidates.length,
+      sameReadingExisting: reading !== '' && candidates.some(c => furiganaKey(c.furigana) === reading),
+      possibleSamePerson: candidates.length === 0 && reading ? existingByReading.get(reading) : undefined,
     }
   })
 }
@@ -1403,9 +1445,11 @@ export function useBulkImportCareManagersWithActions() {
 
 // --- 顧客の上書き対応インポート ---
 interface CustomerImportItem {
-  data: { name: string; originalName?: string; furigana: string; careManagerName?: string; notes?: string; aliases?: string }
+  data: { name: string; originalName?: string; officialName?: string; furigana: string; careManagerName?: string; notes?: string; aliases?: string }
   existingId?: string
   action: ImportAction
+  /** 正式表記だけが差分の上書き。照合に使う値(name・furigana・aliases)を書き直さない */
+  officialNameOnly?: boolean
 }
 
 async function bulkImportCustomersWithActions(
@@ -1415,8 +1459,10 @@ async function bulkImportCustomersWithActions(
   const snapshot = await getDocs(collection(db, COLLECTION_PATHS.customers))
   const existingByName = new Map<string, string>() // name -> docId
   const existingAliasesById = new Map<string, string[]>() // docId -> 既存の別表記(上書き取込で消さないため)
+  const existingNameById = new Map<string, string>() // docId -> 書込み直前の保存名
   snapshot.docs.forEach(d => {
     existingByName.set(d.data().name, d.id)
+    existingNameById.set(d.id, d.data().name)
     const existingAliases = d.data().aliases
     if (Array.isArray(existingAliases)) {
       existingAliasesById.set(d.id, existingAliases.filter((a): a is string => typeof a === 'string'))
@@ -1428,6 +1474,7 @@ async function bulkImportCustomersWithActions(
   let skipped = 0
   const skippedNames: string[] = []
   const failedNames: string[] = []
+  const officialNameRejected: string[] = []
 
   for (const item of items) {
     const normalizedName = normalizeName(item.data.name)
@@ -1484,14 +1531,30 @@ async function bulkImportCustomersWithActions(
       if (item.action === 'overwrite' && item.existingId) {
         // 上書き: 既存ドキュメントを更新
         const docRef = doc(db, COLLECTION_PATHS.customers, item.existingId)
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        await updateDoc(docRef, baseData as any)
+        // 正式表記は、書込み時点の保存名の別の表記であるときだけ書く
+        const officialName = deriveOfficialName(item.data.officialName, existingNameById.get(item.existingId) ?? '')
+        if (item.data.officialName && !officialName) {
+          officialNameRejected.push(item.data.officialName)
+        }
+        if (item.officialNameOnly) {
+          if (!officialName) {
+            skipped++
+            skippedNames.push(normalizedName)
+            continue
+          }
+          await updateDoc(docRef, { officialName })
+        } else {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          await updateDoc(docRef, { ...baseData, ...(officialName ? { officialName } : {}) } as any)
+        }
         overwritten++
       } else {
         // 新規追加
         const docRef = doc(collection(db, COLLECTION_PATHS.customers))
+        const officialName = deriveOfficialName(originalName, normalizedName)
         await setDoc(docRef, {
           ...baseData,
+          ...(officialName ? { officialName } : {}),
           isDuplicate: existingByName.has(normalizedName),
         })
         added++
@@ -1503,7 +1566,7 @@ async function bulkImportCustomersWithActions(
     }
   }
 
-  return { added, overwritten, skipped, skippedNames, failedNames }
+  return { added, overwritten, skipped, skippedNames, failedNames, officialNameRejected }
 }
 
 export function useBulkImportCustomersWithActions() {

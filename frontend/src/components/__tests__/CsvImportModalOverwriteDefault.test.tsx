@@ -100,3 +100,121 @@ describe('CsvImportModal 上書き既定', () => {
     await waitFor(() => expect(screen.getAllByText(/件上書き選択/)).toHaveLength(1))
   })
 })
+
+describe('CsvImportModal 正式表記(ADR-0034)', () => {
+  beforeEach(() => mockCheckCustomers.mockReset())
+
+  const OLD_CSV = '顧客名,フリガナ\n澤村惠,サワムラメグミ\n'
+  const row = (over: Record<string, unknown> = {}, existing: Record<string, unknown> = {}) => ({
+    csvData: {
+      name: '沢村恵', originalName: '澤村惠', furigana: 'サワムラメグミ',
+      careManagerName: '', notes: '', aliases: '', ...over,
+    },
+    existingData: {
+      id: 'cust-1', name: '沢村恵', furigana: 'サワムラメグミ',
+      careManagerName: '', notes: '', aliases: '澤村惠', officialName: '', ...existing,
+    },
+    isDuplicate: true,
+    sameNameExistingCount: 1,
+    sameReadingExisting: true,
+  })
+
+  async function importCsv(rows: unknown[], csv = OLD_CSV, before?: () => void) {
+    mockCheckCustomers.mockResolvedValue(rows)
+    const onImport = vi.fn().mockResolvedValue({
+      added: 0, overwritten: 0, skipped: 0, skippedNames: [], failedNames: [], officialNameRejected: [],
+    })
+    render(<CsvImportModal type="customer" isOpen onClose={() => {}} onImport={onImport} existingRecords={[]} />)
+    await uploadCsv(csv)
+    const button = await screen.findByRole('button', { name: /件追加/ })
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false))
+    before?.()
+    fireEvent.click(button)
+    await waitFor(() => expect(onImport).toHaveBeenCalled())
+    return onImport.mock.calls[0]?.[0] as { data: Record<string, unknown>; action: string; officialNameOnly?: boolean }[]
+  }
+
+  const clickCheckbox = (index: number) => () => fireEvent.click(screen.getAllByRole('checkbox')[index]!)
+
+  it('正式表記だけが未設定の行は上書きが既定で、officialNameOnlyで送る', async () => {
+    const [item] = await importCsv([row()])
+    expect(item).toMatchObject({ action: 'overwrite', officialNameOnly: true, data: { officialName: '澤村惠' } })
+  })
+
+  it('その行のチェックを外すと skip(別人として追加しない)', async () => {
+    // 0番は「全て上書き」、1番が行のチェックボックス
+    const [item] = await importCsv([row()], OLD_CSV, clickCheckbox(1))
+    expect(item?.action).toBe('skip')
+  })
+
+  it('「全て上書き」を外しても skip', async () => {
+    const [item] = await importCsv([row()], OLD_CSV, clickCheckbox(0))
+    expect(item?.action).toBe('skip')
+  })
+
+  it('登録済みの値と同じなら完全一致のまま', async () => {
+    const [item] = await importCsv([row({}, { officialName: '澤村惠' })])
+    expect(item?.action).toBe('skip')
+    expect(item?.officialNameOnly).toBeFalsy()
+  })
+
+  it('新字体のCSVでは、登録済みの正式表記を変えない', async () => {
+    const [item] = await importCsv(
+      [row({ originalName: '沢村恵' }, { officialName: '澤村惠' })],
+      '顧客名,フリガナ\n沢村恵,サワムラメグミ\n'
+    )
+    expect(item?.action).toBe('skip')
+    expect(item?.data.officialName).toBeUndefined()
+  })
+
+  it('半角カナのフリガナでも正式表記が付く', async () => {
+    const [item] = await importCsv([row({ furigana: 'ｻﾜﾑﾗﾒｸﾞﾐ' })])
+    expect(item?.data.officialName).toBe('澤村惠')
+  })
+
+  it('フリガナが食い違う行には付けず、手入力の一覧に出す', async () => {
+    const [item] = await importCsv([row({ furigana: 'ベツノヨミ' })])
+    expect(item?.data.officialName).toBeUndefined()
+    await waitFor(() => expect(screen.getByText(/正式表記を手入力していただく行/)).toBeDefined())
+  })
+
+  it('同名の既存が複数の完全一致行は、追加に変わらない', async () => {
+    const [item] = await importCsv([{ ...row(), sameNameExistingCount: 2 }])
+    expect(item?.action).toBe('skip')
+    expect(item?.data.officialName).toBeUndefined()
+  })
+
+  it('CSV内の同名2行+既存1人で同じ読みなら、どちらも追加しない', async () => {
+    const items = await importCsv(
+      [row({}, { aliases: '' }), row({}, { aliases: '' })],
+      OLD_CSV + '澤村惠,サワムラメグミ\n'
+    )
+    expect(items.map((i) => i.action)).toEqual(['skip', 'skip'])
+  })
+
+  const possible = {
+    csvData: { name: '沢邨恵', originalName: '沢邨恵', furigana: 'サワムラメグミ', careManagerName: '', notes: '', aliases: '' },
+    existingData: null,
+    isDuplicate: false,
+    sameNameExistingCount: 0,
+    possibleSamePerson: [{ id: 'cust-1', name: '沢村恵', officialName: '' }],
+  }
+
+  it('フリガナが同じ利用者がいる行は、既定で取り込まない', async () => {
+    const items = await importCsv([row(), possible], OLD_CSV + '沢邨恵,サワムラメグミ\n')
+    expect(items.map((i) => i.action)).toEqual(['overwrite', 'skip'])
+    expect(screen.getByText(/正式表記を手入力していただく行/)).toBeDefined()
+  })
+
+  it('チェックすれば新規追加できる', async () => {
+    const [item] = await importCsv([possible], '顧客名,フリガナ\n沢邨恵,サワムラメグミ\n', clickCheckbox(0))
+    expect(item?.action).toBe('add')
+  })
+
+  it('フリガナが全行で空のCSVは注意を出す', async () => {
+    mockCheckCustomers.mockResolvedValue([{ ...possible, possibleSamePerson: undefined }])
+    render(<CsvImportModal type="customer" isOpen onClose={() => {}} onImport={vi.fn()} existingRecords={[]} />)
+    await uploadCsv('顧客名\n沢邨恵\n')
+    await waitFor(() => expect(screen.getByText(/フリガナの列が読み取れません/)).toBeDefined())
+  })
+})

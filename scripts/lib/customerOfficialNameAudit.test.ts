@@ -157,3 +157,16 @@ test('担当ケアマネが空の書類は、担当の数に数えない', () =>
   assert.equal(r.documentsOfCandidates.customersExported, 1);
   assert.equal(r.documentsOfCandidates.customersExportedWithMultipleCareManagersInFirestore, 0);
 });
+
+test('正式表記の設定済み件数は、空欄と文字列以外を数えない', () => {
+  const r = auditCustomerOfficialName(
+    [
+      { id: 'a', name: '沢村恵', officialName: '澤村惠' },
+      { id: 'b', name: '田中太郎', officialName: '' },
+      { id: 'c', name: '山田花子', officialName: null },
+      { id: 'd', name: '佐藤一郎' },
+    ],
+    [],
+  );
+  assert.equal(r.customers.officialNameSet, 1);
+});

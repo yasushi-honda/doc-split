@@ -9,6 +9,7 @@ export interface AuditMaster {
   id: string;
   name?: unknown;
   aliases?: unknown;
+  officialName?: unknown;
 }
 
 export interface AuditDocument {
@@ -98,6 +99,7 @@ export function auditCustomerOfficialName(masters: AuditMaster[], documents: Aud
   return {
     customers: {
       total: masters.length,
+      officialNameSet: masters.filter((m) => typeof m.officialName === 'string' && m.officialName !== '').length,
       recoverableFromAlias,
       ambiguousAlias,
       containsVariantTargetChar,

@@ -161,6 +161,8 @@ export interface CustomerCSVRow {
   name: string
   /** CSVに書かれていた名前(正規化前)。取込の照合時に付与され、元の表記を別表記に残すために使う */
   originalName?: string
+  /** 正式表記として保存する値。CSVの列からは読まず、取込の照合時に付与する(ADR-0034) */
+  officialName?: string
   furigana: string
   isDuplicate: boolean
   careManagerName?: string

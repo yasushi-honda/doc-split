@@ -81,6 +81,7 @@ const editErrorMessage = (error: unknown) => {
 // 汎用データ型
 type AnyCSVData = CustomerCSVRow | OfficeCSVRow | CareManagerCSVRow | DocumentTypeCSVRow
 import { downloadCsvTemplate } from '@/lib/csvTemplates'
+import { resolveOfficialNameUpdate } from '@/lib/officialName'
 import {
   downloadCustomersCsv,
   downloadOfficesCsv,
@@ -161,6 +162,7 @@ function CustomersMaster() {
 
   // フォーム状態
   const [formName, setFormName] = useState('')
+  const [formOfficialName, setFormOfficialName] = useState('')
   const [formFurigana, setFormFurigana] = useState('')
   const [formCareManagerName, setFormCareManagerName] = useState('')
   const [formIsDuplicate, setFormIsDuplicate] = useState(false)
@@ -182,7 +184,7 @@ function CustomersMaster() {
   }
 
   const handleCsvImport = async (
-    items: { data: AnyCSVData; existingId?: string; action: ImportAction }[]
+    items: { data: AnyCSVData; existingId?: string; action: ImportAction; officialNameOnly?: boolean }[]
   ): Promise<BulkImportResultDetailed> => {
     return await bulkImport.mutateAsync(
       items.map(item => {
@@ -192,6 +194,7 @@ function CustomersMaster() {
             name: csvRow.name,
             // 照合時に持ち回った、CSVに書かれていた名前(正規化前)。元の表記を別表記に残すために使う
             originalName: csvRow.originalName,
+            officialName: csvRow.officialName,
             furigana: csvRow.furigana,
             careManagerName: csvRow.careManagerName,
             notes: csvRow.notes,
@@ -199,6 +202,7 @@ function CustomersMaster() {
           },
           existingId: item.existingId,
           action: item.action,
+          officialNameOnly: item.officialNameOnly,
         }
       })
     )
@@ -223,6 +227,7 @@ function CustomersMaster() {
         // 同名がなければ直接追加
         await addCustomer.mutateAsync({
           name: formName,
+          officialName: formOfficialName,
           furigana: formFurigana,
           careManagerName: formCareManagerName || undefined,
           isDuplicate: false,
@@ -244,6 +249,7 @@ function CustomersMaster() {
     try {
       await addCustomer.mutateAsync({
         name: formName,
+        officialName: formOfficialName,
         furigana: formFurigana,
         careManagerName: formCareManagerName || undefined,
         isDuplicate: true,
@@ -258,6 +264,16 @@ function CustomersMaster() {
     }
   }
 
+  // 保存時に正式表記をどうするか。保存と画面の注意書きで同じ判定を使う
+  const officialNameUpdate = editingCustomer
+    ? resolveOfficialNameUpdate({
+        previousName: editingCustomer.name,
+        nameInput: formName,
+        previousOfficial: editingCustomer.officialName,
+        officialInput: formOfficialName,
+      })
+    : undefined
+
   const handleUpdate = async () => {
     if (!editingCustomer) return
     await updateCustomer.mutateAsync({
@@ -268,6 +284,7 @@ function CustomersMaster() {
       isDuplicate: formIsDuplicate,
       notes: formNotes || undefined,
       isContractEnded: formIsContractEnded,
+      officialNameUpdate,
     })
     // エイリアス差分をAPI経由で同期
     const newAliases = formAliases.trim()
@@ -286,6 +303,7 @@ function CustomersMaster() {
 
   const openEdit = (customer: CustomerMaster) => {
     setFormName(customer.name)
+    setFormOfficialName(customer.officialName ?? '')
     setFormFurigana(customer.furigana ?? '')
     setFormCareManagerName(customer.careManagerName || '')
     setFormIsDuplicate(customer.isDuplicate ?? false)
@@ -297,6 +315,7 @@ function CustomersMaster() {
 
   const resetForm = () => {
     setFormName('')
+    setFormOfficialName('')
     setFormFurigana('')
     setFormCareManagerName('')
     setFormIsDuplicate(false)
@@ -470,6 +489,17 @@ function CustomersMaster() {
                 />
               </div>
               <div className="space-y-2">
+                <Label htmlFor="customer-add-official-name">正式表記（旧字体など）</Label>
+                <Input
+                  id="customer-add-official-name"
+                  value={formOfficialName}
+                  onChange={(e) => setFormOfficialName(e.target.value)}
+                />
+                <p className="text-xs text-gray-500">
+                  空欄のときは、利用者名に旧字体で入力した表記を保存します
+                </p>
+              </div>
+              <div className="space-y-2">
                 <Label>フリガナ</Label>
                 <Input
                   value={formFurigana}
@@ -532,6 +562,24 @@ function CustomersMaster() {
                   value={formName}
                   onChange={(e) => setFormName(e.target.value)}
                 />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="customer-edit-official-name">正式表記（旧字体など）</Label>
+                <Input
+                  id="customer-edit-official-name"
+                  value={formOfficialName}
+                  onChange={(e) => setFormOfficialName(e.target.value)}
+                />
+                {officialNameUpdate?.type === 'clear' && editingCustomer?.officialName && (
+                  <p className="text-xs text-amber-700">
+                    保存すると、登録済みの正式表記「{editingCustomer.officialName}」は消えます
+                  </p>
+                )}
+                {officialNameUpdate?.type === 'set' && formOfficialName === (editingCustomer?.officialName ?? '') && (
+                  <p className="text-xs text-amber-700">
+                    保存すると、正式表記は「{officialNameUpdate.value}」になります
+                  </p>
+                )}
               </div>
               <div className="space-y-2">
                 <Label>フリガナ</Label>
