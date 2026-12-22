@@ -217,4 +217,37 @@ describe('CsvImportModal 正式表記(ADR-0034)', () => {
     await uploadCsv('顧客名\n沢邨恵\n')
     await waitFor(() => expect(screen.getByText(/フリガナの列が読み取れません/)).toBeDefined())
   })
+
+  it('CSVが半角カナで保存値が全角カナでも、正式表記だけの差分として扱う', async () => {
+    const [item] = await importCsv([row({ furigana: 'ｻﾜﾑﾗﾒｸﾞﾐ' })], OLD_CSV, clickCheckbox(1))
+    expect(item).toMatchObject({ action: 'skip', officialNameOnly: true })
+  })
+
+  it('旧字体の行でフリガナが食い違う場合は、既定で上書きしない(再取込で付いてしまわないように)', async () => {
+    const [item] = await importCsv([row({ furigana: 'ベツノヨミ' })])
+    expect(item?.action).toBe('skip')
+  })
+
+  it('新規追加の行は、保存される正式表記をプレビューに出す', async () => {
+    const [item] = await importCsv([
+      { csvData: row().csvData, existingData: null, isDuplicate: false, sameNameExistingCount: 0 },
+    ], OLD_CSV, () => expect(screen.getByRole('cell', { name: '澤村惠' })).toBeDefined())
+    expect(item).toMatchObject({ action: 'add', data: { officialName: '澤村惠' } })
+  })
+
+  it('ID一致の行で、保存済みの別表記が文字列でも取り込める', async () => {
+    const onImport = vi.fn()
+    render(
+      <CsvImportModal
+        type="customer"
+        isOpen
+        onClose={() => {}}
+        onImport={onImport}
+        existingRecords={[{ id: 'cust-1', name: '沢村恵', aliases: '澤村惠' } as never]}
+      />
+    )
+    mockCheckCustomers.mockResolvedValue([])
+    await uploadCsv('id,顧客名,フリガナ\ncust-1,澤村惠,サワムラメグミ\n')
+    await waitFor(() => expect(screen.getByText('IDが一致（既存データを更新）')).toBeDefined())
+  })
 })

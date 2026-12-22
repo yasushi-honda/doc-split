@@ -24,7 +24,8 @@ export function deriveOfficialName(raw: string | null | undefined, storedName: s
 
 /** 読みの比較用。半角カナ・ひらがな・空白の違いを吸収する */
 export function furiganaKey(value: string | null | undefined): string {
-  return stripSpaces((value ?? '').normalize('NFKC')).replace(/[\u3041-\u3096]/g, (c) =>
+  // 過去のデータには文字列でない値がありうる。1件でも例外になると取込全体が止まる
+  return stripSpaces((typeof value === 'string' ? value : '').normalize('NFKC')).replace(/[\u3041-\u3096]/g, (c) =>
     String.fromCharCode(c.charCodeAt(0) + 0x60)
   )
 }

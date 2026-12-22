@@ -47,6 +47,10 @@ describe('furiganaKey', () => {
     expect(furiganaKey('たかはし　はなこ')).toBe('タカハシハナコ')
     expect(furiganaKey(undefined)).toBe('')
   })
+  it('文字列でない保存値(過去のデータ)は空扱いにする', () => {
+    expect(furiganaKey(['ア'] as unknown as string)).toBe('')
+    expect(furiganaKey(1 as unknown as string)).toBe('')
+  })
 })
 
 describe('resolveOfficialNameUpdate', () => {

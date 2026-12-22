@@ -374,14 +374,14 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
         if (type === 'customer') {
           // IDで1人に定まるため、同名の件数やフリガナは見ない
           const row = csvData as CustomerCSVRow
-          const existing = m.existing as unknown as { officialName?: string; aliases?: string[] }
+          const existing = m.existing as unknown as { officialName?: string; aliases?: string[] | string }
           const officialName = deriveOfficialName(row.originalName, m.existing.name)
           if (officialName) {
             csvData = { ...row, officialName }
             officialNameOnly = officialName !== existing.officialName && isExactMatchData(
               type,
               { ...row, aliases: canonicalizeAliasesForCompare(row.aliases) } as AnyCSVData,
-              { ...existing, ...m.existing, aliases: existing.aliases?.join('|') } as unknown as AnyCSVData
+              { ...existing, ...m.existing, aliases: Array.isArray(existing.aliases) ? existing.aliases.join('|') : existing.aliases } as unknown as AnyCSVData
             )
           }
         }
@@ -477,26 +477,45 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
           let csvData = item.csvData
           // 正式表記は、対象が1人に定まりフリガナが食い違わない行にだけ付ける(新規追加は書込み時に導出)
           let officialName: string | undefined
-          if (type === 'customer' && existing?.name && !ambiguous) {
+          // 旧字体の行で読みが食い違う(別人の可能性)。上書きするとフリガナが揃い、再取込で正式表記が付いてしまう
+          let readingConflict = false
+          if (type === 'customer') {
             const row = csvData as CustomerCSVRow
-            const csvReading = furiganaKey(row.furigana)
-            const existingReading = furiganaKey(existing.furigana)
-            if (!csvReading || !existingReading || csvReading === existingReading) {
-              officialName = deriveOfficialName(row.originalName, existing.name)
-              if (officialName) csvData = { ...row, officialName }
+            if (!item.isDuplicate) {
+              // 新規追加で保存する値を、プレビューにも出す
+              const added = deriveOfficialName(row.originalName, row.name)
+              if (added) csvData = { ...row, officialName: added }
+            } else if (existing?.name && !ambiguous) {
+              const derived = deriveOfficialName(row.originalName, existing.name)
+              const csvReading = furiganaKey(row.furigana)
+              const existingReading = furiganaKey(existing.furigana)
+              readingConflict = derived !== undefined && csvReading !== '' && existingReading !== ''
+                && csvReading !== existingReading
+              if (derived && !readingConflict) {
+                officialName = derived
+                csvData = { ...row, officialName }
+              }
             }
           }
           const exactWithoutOfficialName = item.isDuplicate
             && isExactMatchData(type, item.csvData, item.existingData, item.sameNameExistingCount ?? 1)
-          const officialNameOnly = exactWithoutOfficialName
-            && officialName !== undefined && officialName !== existing?.officialName
+          const officialNameDiffers = officialName !== undefined && officialName !== existing?.officialName
+          // フリガナは保存時に正規化するため、保存される値が変わらない表記差は差分にしない
+          const csvFurigana = (item.csvData as CustomerCSVRow).furigana
+          const officialNameOnly = officialNameDiffers && (
+            exactWithoutOfficialName || (
+              !!csvFurigana && normalizeName(csvFurigana) === existing?.furigana
+              && isExactMatchData(type, { ...item.csvData, furigana: existing.furigana } as AnyCSVData,
+                item.existingData, item.sameNameExistingCount ?? 1)
+            )
+          )
           const exactMatch = exactWithoutOfficialName && !officialNameOnly
           // 追加にすると二重登録になる行は、チェックを外した(曖昧な行では既定の)動作を'skip'にする
           const uncheckedAction: ImportAction =
-            officialNameOnly || (ambiguous && sameReadingExisting) ? 'skip' : config.defaultAction
+            officialNameOnly || readingConflict || (ambiguous && sameReadingExisting) ? 'skip' : config.defaultAction
           let action: ImportAction
           if (exactMatch) action = 'skip'
-          else if (item.isDuplicate) action = ambiguous ? uncheckedAction : 'overwrite'
+          else if (item.isDuplicate) action = ambiguous || readingConflict ? uncheckedAction : 'overwrite'
           else action = possibleSamePerson ? 'skip' : 'add'
           return {
             csvData,
