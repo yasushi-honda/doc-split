@@ -21,7 +21,18 @@ export interface AuditDocument {
 const nameKey = (value: unknown): string =>
   typeof value === 'string' ? foldKanjiVariants(stripInternalSpaces(value)) : '';
 
-/** 別表記のうち、新字体へ寄せると現在の保存名になるもの(=元の表記の候補) */
+/** 別表記が保存名の旧字体版か: 違う字はすべて、新字体へ寄せると保存名の字になる */
+function isOlderSpelling(alias: string, stored: string): boolean {
+  const a = [...alias];
+  const s = [...stored];
+  return (
+    alias !== stored &&
+    a.length === s.length &&
+    a.every((c, i) => c === s[i] || foldKanjiVariants(c) === s[i])
+  );
+}
+
+/** 別表記のうち、保存名より前の表記とみられるもの(=元の表記の候補) */
 function variantAliases(master: AuditMaster): string[] {
   const { name, aliases } = master;
   if (typeof name !== 'string' || !Array.isArray(aliases)) return [];
@@ -29,7 +40,7 @@ function variantAliases(master: AuditMaster): string[] {
   const found = aliases
     .filter((a): a is string => typeof a === 'string')
     .map(stripInternalSpaces)
-    .filter((a) => a !== own && foldKanjiVariants(a) === own);
+    .filter((a) => isOlderSpelling(a, own));
   return [...new Set(found)];
 }
 
@@ -75,7 +86,9 @@ export function auditCustomerOfficialName(masters: AuditMaster[], documents: Aud
       // 同名で利用者を特定できない書類は、利用者単位の件数に入れない
       if (matches.length !== 1) continue;
       const set = careManagersByCustomer.get(matches[0]!) ?? new Set<string>();
-      set.add(typeof document.careManager === 'string' ? stripInternalSpaces(document.careManager) : '');
+      const careManager =
+        typeof document.careManager === 'string' ? stripInternalSpaces(document.careManager) : '';
+      if (careManager) set.add(careManager);
       careManagersByCustomer.set(matches[0]!, set);
     }
   }
@@ -96,7 +109,8 @@ export function auditCustomerOfficialName(masters: AuditMaster[], documents: Aud
       withoutCustomerIdAmbiguous,
       driveExported,
       customersExported: careManagersByCustomer.size,
-      customersExportedUnderMultipleCareManagers: [...careManagersByCustomer.values()].filter(
+      // 現在の担当名からの推定。担当変更後は再出力されないため、実際のフォルダ数はDriveで確認する
+      customersExportedWithMultipleCareManagersInFirestore: [...careManagersByCustomer.values()].filter(
         (s) => s.size > 1,
       ).length,
     },

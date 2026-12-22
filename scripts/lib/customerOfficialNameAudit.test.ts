@@ -41,7 +41,7 @@ test('候補の利用者と書類を件数で数える', () => {
     withoutCustomerIdAmbiguous: 0,
     driveExported: 2,
     customersExported: 1,
-    customersExportedUnderMultipleCareManagers: 1,
+    customersExportedWithMultipleCareManagersInFirestore: 1,
   });
 });
 
@@ -86,7 +86,7 @@ test('担当ケアマネ名の空白違いは同じ担当とみなす', () => {
       { customerId: 'a', careManager: '田中一', driveFileId: 'f2' },
     ],
   );
-  assert.equal(r.documentsOfCandidates.customersExportedUnderMultipleCareManagers, 0);
+  assert.equal(r.documentsOfCandidates.customersExportedWithMultipleCareManagersInFirestore, 0);
 });
 
 test('Drive設定が想定外の形でも、値をそのまま出さない', () => {
@@ -100,4 +100,21 @@ test('Drive設定が想定外の形でも、値をそのまま出さない', () 
     },
   );
   assert.deepEqual(summarizeDriveSettings({ template: '秘密' }, {}).templateSegmentTypes, ['invalid']);
+});
+
+test('旧字体が一部混じる保存名でも、別表記を回収候補にする', () => {
+  const r = auditCustomerOfficialName([{ id: 'a', name: '渡邉高子', aliases: ['渡邉髙子'] }], []);
+  assert.equal(r.customers.recoverableFromAlias, 1);
+});
+
+test('担当ケアマネが空の書類は、担当の数に数えない', () => {
+  const r = auditCustomerOfficialName(
+    [{ id: 'a', name: '沢田花子' }],
+    [
+      { customerId: 'a', careManager: '田中一', driveFileId: 'f1' },
+      { customerId: 'a', careManager: ' ', driveFileId: 'f2' },
+    ],
+  );
+  assert.equal(r.documentsOfCandidates.customersExported, 1);
+  assert.equal(r.documentsOfCandidates.customersExportedWithMultipleCareManagersInFirestore, 0);
 });
