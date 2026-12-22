@@ -112,6 +112,7 @@ on:
           - inspect-document --doc-id --include-related
           - reset-document-to-pending --doc-id --dry-run
           - reset-document-to-pending --doc-id --execute
+          - audit-customer-official-name
           - audit-storage-mismatch
           - audit-storage-mismatch --no-orphans
           - audit-storage-mismatch --no-collisions
@@ -1894,7 +1895,10 @@ jobs:
                [ "$SCRIPT_NAME" = "drive-export-status-report" ] || \
                [ "$SCRIPT_NAME" = "audit-fax-duplication-inventory" ] || \
                [ "$SCRIPT_NAME" = "preflight-search-counts" ] || \
-               [ "$SCRIPT_NAME" = "merge-notation-duplicate-masters" ]; then
+               [ "$SCRIPT_NAME" = "merge-notation-duplicate-masters" ] || \
+               [ "$SCRIPT_NAME" = "audit-customer-official-name" ]; then
+            # audit-customer-official-name (kanameone相談⑤) は read-only で件数のみ出力する。
+            # shared/*.ts と scripts/lib に依存するため ts-node 経由。
             # Issue #432 PR-C 系 script は scripts/lib/* (TypeScript)、seed-dev-data (#528) は
             # shared/*.ts に依存するため ts-node 経由で実行。
             # upload-sarashina-canary-fixtures (ADR-0027 PR5 S4) は seed-dev-data と同型
