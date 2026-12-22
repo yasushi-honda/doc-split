@@ -51,11 +51,19 @@ import {
   checkDocumentTypeDuplicatesWithDetails,
   type ImportAction,
   type DuplicateCheckResultWithDetails,
+  type CustomerDuplicateCheckResult,
+  type PossibleSamePerson,
   type BulkImportResultDetailed,
 } from '@/hooks/useMasters'
 import { normalizeName } from '@/lib/textNormalizer'
+import { cleanOfficialName, deriveOfficialName, furiganaKey } from '@/lib/officialName'
 import { isOriginalNotationMissing } from '@/lib/originalNotationAlias'
-import { matchRowsById, type CsvRowWithId, type ExistingRecordWithId } from '@/lib/csvImportMatching'
+import {
+  canonicalizeAliasesForCompare,
+  matchRowsById,
+  type CsvRowWithId,
+  type ExistingRecordWithId,
+} from '@/lib/csvImportMatching'
 
 type ImportType = 'customer' | 'office' | 'caremanager' | 'documenttype'
 
@@ -72,13 +80,19 @@ interface PreviewRow {
   existingId?: string
   /** 'id'の場合、ID列による一致行(顧客・事業所のみ。Issue #1036) */
   matchedBy?: 'id'
+  /** 上書きのチェックを外したときの動作。'add'にすると二重登録になる行は'skip'。未指定はconfig.defaultAction */
+  uncheckedAction?: ImportAction
+  /** 正式表記だけが差分の上書き行(利用者のみ) */
+  officialNameOnly?: boolean
+  /** 名前は一致しないがフリガナが同じ既存利用者(利用者のみ) */
+  possibleSamePerson?: PossibleSamePerson[]
 }
 
 interface CsvImportModalProps {
   type: ImportType
   isOpen: boolean
   onClose: () => void
-  onImport: (items: { data: AnyCSVData; existingId?: string; action: ImportAction }[]) => Promise<BulkImportResultDetailed>
+  onImport: (items: { data: AnyCSVData; existingId?: string; action: ImportAction; officialNameOnly?: boolean }[]) => Promise<BulkImportResultDetailed>
   /**
    * ID列による厳密突合の対象となる既存レコード一覧(顧客・事業所のみ渡す、Issue #1036)。
    * CustomerMaster[]/OfficeMaster[]等、id・name以外に備考・別表記等のフィールドを
@@ -118,6 +132,8 @@ function isExactMatchData(
 
   const config = TYPE_CONFIG[type]
   return config.columns.every(col => {
+    // 正式表記の差分は、付与できる行かどうかと合わせて呼び出し側で判定する
+    if (col.key === 'officialName') return true
     const csvValue = (csvData as unknown as Record<string, unknown>)[col.key] ?? ''
     const csvValueStr = String(csvValue).trim()
     if (csvValueStr === '') return true
@@ -132,13 +148,14 @@ const TYPE_CONFIG = {
     name: '利用者',
     columns: [
       { key: 'name', label: '利用者名' },
+      { key: 'officialName', label: '正式表記' },
       { key: 'furigana', label: 'フリガナ' },
       { key: 'careManagerName', label: '担当ケアマネ' },
       { key: 'notes', label: '備考' },
       { key: 'aliases', label: '別表記' },
     ],
     defaultAction: 'add' as ImportAction,
-    description: '同名の既存データは、既定で上書き(更新)の対象になります。上書きのチェックを外すと別人として追加されます。空欄のセルは既存の値を変更しません(値を削除したい場合は編集ダイアログを使ってください)。別表記は書類のOCR自動振り分けに使われるため、変更内容をよく確認してください。',
+    description: '同名の既存データは、既定で上書き(更新)の対象になります。上書きのチェックを外すと別人として追加されます(二重登録になる行は取り込みません)。同じ方の可能性がある行は、チェックした場合だけ取り込みます。空欄のセルは既存の値を変更しません(値を削除したい場合は編集ダイアログを使ってください)。別表記は書類のOCR自動振り分けに使われるため、変更内容をよく確認してください。',
   },
   office: {
     name: '事業所',
@@ -174,6 +191,35 @@ const TYPE_CONFIG = {
   },
 }
 
+/**
+ * 正式表記を手入力してもらう行(取込では収集できなかった旧字体など)。
+ * 新規追加する行と、登録済みの値がCSVの名前と同じ行は出さない
+ */
+function manualOfficialNameRows(rows: PreviewRow[]): { csvName: string; candidates: string[] }[] {
+  return rows.flatMap(row => {
+    if (row.action === 'add') return []
+    const csv = row.csvData as CustomerCSVRow
+    const csvName = cleanOfficialName(csv.originalName)
+    if (!csvName) return []
+    if (row.possibleSamePerson) {
+      if (row.possibleSamePerson.some(p => p.officialName === csvName)) return []
+      return [{ csvName, candidates: row.possibleSamePerson.map(p => p.name) }]
+    }
+    const existing = row.existingData as { name?: string; officialName?: string } | null
+    if (!existing?.name || csv.officialName || existing.officialName === csvName) return []
+    if (csvName.replace(/\s+/g, '') === existing.name.replace(/\s+/g, '')) return []
+    return [{ csvName, candidates: [existing.name] }]
+  })
+}
+
+/** フリガナは保存時に正規化するため、保存される値が既存と同じなら既存の表記にそろえて比べる */
+function withSavedFurigana(csvData: AnyCSVData, existingFurigana: string | undefined): AnyCSVData {
+  const { furigana } = csvData as CustomerCSVRow
+  return furigana && existingFurigana && normalizeName(furigana) === existingFurigana
+    ? { ...csvData, furigana: existingFurigana } as AnyCSVData
+    : csvData
+}
+
 export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecords }: CsvImportModalProps) {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [fileName, setFileName] = useState<string | null>(null)
@@ -181,6 +227,8 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
   const [error, setError] = useState<string | null>(null)
   // 外字(私用領域)・置換文字を含む行がある場合の注意(名前が正しく読めていない可能性)
   const [textWarning, setTextWarning] = useState<CSVTextAnalysis | null>(null)
+  // フリガナが全行で空だと、字が違う同じ方を検出できない
+  const [noFurigana, setNoFurigana] = useState(false)
   const [importing, setImporting] = useState(false)
   const [checkingDuplicates, setCheckingDuplicates] = useState(false)
   const [result, setResult] = useState<BulkImportResultDetailed | null>(null)
@@ -190,6 +238,11 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
   // ID一致行(顧客・事業所のみ。既存の3分類からは除外する)
   const idMatchRows = useMemo(() =>
     previewData.filter(row => row.matchedBy === 'id'),
+    [previewData]
+  )
+
+  const possibleRows = useMemo(() =>
+    previewData.filter(row => row.possibleSamePerson),
     [previewData]
   )
 
@@ -206,7 +259,7 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
 
   // 新規データのみ抽出(ID一致行は含めない)
   const newRows = useMemo(() =>
-    previewData.filter(row => row.matchedBy !== 'id' && !row.isDuplicate),
+    previewData.filter(row => row.matchedBy !== 'id' && !row.isDuplicate && !row.possibleSamePerson),
     [previewData]
   )
 
@@ -220,6 +273,11 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
   const idMatchOverwriteCount = useMemo(() =>
     idMatchRows.filter(row => row.action === 'overwrite').length,
     [idMatchRows]
+  )
+
+  const addCount = useMemo(() =>
+    previewData.filter(row => row.action === 'add').length,
+    [previewData]
   )
 
   // 完全一致から追加選択数（顧客・事業所のみ）
@@ -237,7 +295,7 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
       ...row,
       // 部分一致のみ変更、完全一致・ID一致はそのまま
       action: (row.matchedBy !== 'id' && row.isDuplicate && !row.isExactMatch)
-        ? (checked ? 'overwrite' : config.defaultAction)
+        ? (checked ? 'overwrite' : row.uncheckedAction ?? config.defaultAction)
         : row.action,
     })))
   }
@@ -248,7 +306,7 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
       if (i !== index) return row
       return {
         ...row,
-        action: checked ? 'overwrite' : config.defaultAction,
+        action: checked ? 'overwrite' : row.uncheckedAction ?? config.defaultAction,
       }
     }))
   }
@@ -273,6 +331,7 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
     setError(null)
     setResult(null)
     setTextWarning(null)
+    setNoFurigana(false)
     setFileName(file.name)
 
     try {
@@ -305,6 +364,8 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
         return
       }
 
+      setNoFurigana(type === 'customer' && mapped.every(m => !furiganaKey((m as CustomerCSVRow).furigana)))
+
       // ID照合(顧客・事業所のみexistingRecordsが渡される)。名前ベース照合より前段で行う。
       // 優先順位が逆だと、名前を書き換えた行が名前照合で「新規」判定され重複追加されるため
       const idMatch = matchRowsById(mapped as unknown as CsvRowWithId[], existingRecords)
@@ -315,15 +376,34 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
         return
       }
 
-      const idMatchedRows: PreviewRow[] = idMatch.idMatchRows.map(m => ({
-        csvData: m.resolvedData as unknown as AnyCSVData,
-        existingData: m.existing as unknown as AnyCSVData,
-        isDuplicate: true,
-        isExactMatch: false,
-        action: 'overwrite', // ID一致は既定で上書きON
-        existingId: m.existing.id,
-        matchedBy: 'id',
-      }))
+      const idMatchedRows: PreviewRow[] = idMatch.idMatchRows.map(m => {
+        let csvData = m.resolvedData as unknown as AnyCSVData
+        let officialNameOnly = false
+        if (type === 'customer') {
+          // IDで1人に定まるため、同名の件数やフリガナは見ない
+          const row = csvData as CustomerCSVRow
+          const existing = m.existing as unknown as { officialName?: string; furigana?: string; aliases?: string[] | string }
+          const officialName = deriveOfficialName(row.originalName, m.existing.name)
+          if (officialName) {
+            csvData = { ...row, officialName }
+            officialNameOnly = officialName !== existing.officialName && isExactMatchData(
+              type,
+              withSavedFurigana({ ...row, aliases: canonicalizeAliasesForCompare(row.aliases) } as AnyCSVData, existing.furigana),
+              { ...existing, ...m.existing, aliases: Array.isArray(existing.aliases) ? existing.aliases.join('|') : existing.aliases } as unknown as AnyCSVData
+            )
+          }
+        }
+        return {
+          csvData,
+          existingData: m.existing as unknown as AnyCSVData,
+          isDuplicate: true,
+          isExactMatch: false,
+          action: 'overwrite', // ID一致は既定で上書きON
+          existingId: m.existing.id,
+          matchedBy: 'id',
+          officialNameOnly,
+        }
+      })
 
       const remaining = idMatch.remainingRows as AnyCSVData[]
 
@@ -398,17 +478,53 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
         }
 
         const nameMatchedRows: PreviewRow[] = checked.map(item => {
-          const exactMatch = item.isDuplicate && isExactMatchData(type, item.csvData, item.existingData, item.sameNameExistingCount ?? 1)
-          const duplicateAction: ImportAction = isAmbiguous(item) ? config.defaultAction : 'overwrite'
+          const { sameReadingExisting, possibleSamePerson } = item as CustomerDuplicateCheckResult
+          const ambiguous = isAmbiguous(item)
+          const existing = item.existingData as
+            { id?: string; name?: string; furigana?: string; officialName?: string } | null
+          let csvData = item.csvData
+          // 正式表記は、対象が1人に定まりフリガナが食い違わない行にだけ付ける(新規追加は書込み時に導出)
+          let officialName: string | undefined
+          // 旧字体の行で読みが食い違う(別人の可能性)。上書きするとフリガナが揃い、再取込で正式表記が付いてしまう
+          let readingConflict = false
+          if (type === 'customer') {
+            const row = csvData as CustomerCSVRow
+            if (existing?.name && !ambiguous) {
+              const derived = deriveOfficialName(row.originalName, existing.name)
+              const csvReading = furiganaKey(row.furigana)
+              const existingReading = furiganaKey(existing.furigana)
+              readingConflict = derived !== undefined && csvReading !== '' && existingReading !== ''
+                && csvReading !== existingReading
+              if (derived && !readingConflict) {
+                officialName = derived
+                csvData = { ...row, officialName }
+              }
+            }
+          }
+          const sameNameCount = item.sameNameExistingCount ?? 1
+          const exactWithoutOfficialName = item.isDuplicate
+            && isExactMatchData(type, item.csvData, item.existingData, sameNameCount)
+          const officialNameDiffers = officialName !== undefined && officialName !== existing?.officialName
+          const officialNameOnly = officialNameDiffers && isExactMatchData(
+            type, withSavedFurigana(item.csvData, existing?.furigana), item.existingData, sameNameCount)
+          const exactMatch = exactWithoutOfficialName && !officialNameOnly
+          // 追加にすると二重登録になる行は、チェックを外した(曖昧な行では既定の)動作を'skip'にする
+          const uncheckedAction: ImportAction =
+            officialNameOnly || readingConflict || (ambiguous && sameReadingExisting) ? 'skip' : config.defaultAction
+          let action: ImportAction
+          if (exactMatch) action = 'skip'
+          else if (item.isDuplicate) action = ambiguous || readingConflict ? uncheckedAction : 'overwrite'
+          else action = possibleSamePerson ? 'skip' : 'add'
           return {
-            csvData: item.csvData,
+            csvData,
             existingData: item.existingData,
             isDuplicate: item.isDuplicate,
             isExactMatch: exactMatch,
-            // 完全一致はデフォルトでスキップ、部分一致は上書きON(曖昧な行・チェックを外した行は
-            // config.defaultAction)
-            action: exactMatch ? 'skip' : (item.isDuplicate ? duplicateAction : 'add'),
-            existingId: (item.existingData as { id?: string } | null)?.id,
+            action,
+            existingId: existing?.id,
+            uncheckedAction,
+            officialNameOnly,
+            possibleSamePerson,
           }
         })
 
@@ -443,6 +559,7 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
           data: dataWithoutId as AnyCSVData,
           existingId: row.existingId,
           action: row.action,
+          officialNameOnly: row.officialNameOnly,
         }
       })
       const result = await onImport(items)
@@ -485,6 +602,7 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
     setFileName(null)
     setPreviewData([])
     setTextWarning(null)
+    setNoFurigana(false)
     setError(null)
     setResult(null)
     onClose()
@@ -505,6 +623,13 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
     if (value === undefined || value === null || value === '') return '-'
     if (Array.isArray(value)) return value.length > 0 ? value.join('|') : '-'
     return String(value)
+  }
+
+  // 追加する行は、書込み側が元の表記から正式表記を導出するので、その値を出す
+  const getRowValue = (row: PreviewRow, key: string): string => {
+    if (key !== 'officialName' || row.action !== 'add') return getCellValue(row.csvData, key)
+    const { originalName, name } = row.csvData as CustomerCSVRow
+    return deriveOfficialName(originalName, name) ?? '-'
   }
 
   return (
@@ -575,6 +700,16 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
             </Alert>
           )}
 
+          {noFurigana && !result && (
+            <Alert className="border-amber-200 bg-amber-50" role="status">
+              <AlertCircle className="h-4 w-4 text-amber-600" />
+              <AlertTitle>フリガナの列が読み取れません</AlertTitle>
+              <AlertDescription>
+                字が違う同じ方を見つけられないため、新規追加の件数を確認してから取り込んでください。
+              </AlertDescription>
+            </Alert>
+          )}
+
           {/* エラー表示 */}
           {error && (
             <Alert variant="destructive">
@@ -626,6 +761,31 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
               </AlertDescription>
             </Alert>
           )}
+
+          {result && type === 'customer' && (() => {
+            const rows = [
+              ...manualOfficialNameRows(previewData),
+              ...(result.officialNameRejected ?? []).map(csvName => ({ csvName, candidates: [] as string[] })),
+            ]
+            if (rows.length === 0) return null
+            return (
+              <Alert className="border-amber-200 bg-amber-50" role="status">
+                <AlertCircle className="h-4 w-4 text-amber-600" />
+                <AlertTitle>正式表記を手入力していただく行: {rows.length}件</AlertTitle>
+                <AlertDescription>
+                  <p>必要な場合は、利用者の編集画面の「正式表記」欄に入力してください。</p>
+                  <ul className="mt-1 text-xs list-disc list-inside max-h-40 overflow-auto">
+                    {rows.map((row, i) => (
+                      <li key={i}>
+                        {row.csvName}
+                        {row.candidates.length > 0 && `（登録済み: ${row.candidates.join('、')}）`}
+                      </li>
+                    ))}
+                  </ul>
+                </AlertDescription>
+              </Alert>
+            )
+          })()}
 
           {/* プレビュー（結果表示後は非表示） */}
           {previewData.length > 0 && !result && !checkingDuplicates && (
@@ -768,7 +928,7 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
                                 <TableCell className="text-xs text-blue-600 font-medium">CSV</TableCell>
                                 {config.columns.map(col => (
                                   <TableCell key={col.key} className="text-sm">
-                                    {getCellValue(row.csvData, col.key)}
+                                    {getRowValue(row, col.key)}
                                   </TableCell>
                                 ))}
                               </TableRow>
@@ -842,7 +1002,7 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
                                       </TableCell>
                                       {config.columns.map(col => (
                                         <TableCell key={col.key} className="text-sm">
-                                          {getCellValue(row.csvData, col.key)}
+                                          {getRowValue(row, col.key)}
                                         </TableCell>
                                       ))}
                                     </TableRow>
@@ -871,6 +1031,49 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
                 </div>
               )}
 
+              {/* 字が違う同じ方の可能性(利用者のみ)。チェックした行だけ新規追加する */}
+              {possibleRows.length > 0 && (
+                <div className="border rounded-md p-3 bg-amber-50">
+                  <h4 className="text-sm font-medium text-amber-800">
+                    字が違う同じ方の可能性: {possibleRows.length}件
+                  </h4>
+                  <p className="text-xs text-gray-600 mb-2">
+                    フリガナが同じ利用者が登録されています。別の方の場合だけチェックして追加してください。
+                  </p>
+                  <div className="max-h-60 overflow-auto">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead className="w-12">追加</TableHead>
+                          <TableHead>CSVの利用者名</TableHead>
+                          <TableHead>フリガナ</TableHead>
+                          <TableHead>登録済みの利用者</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {possibleRows.map((row, idx) => (
+                          <TableRow key={idx}>
+                            <TableCell>
+                              <Checkbox
+                                checked={row.action === 'add'}
+                                onCheckedChange={(checked) => {
+                                  setPreviewData(prev => prev.map(r =>
+                                    r === row ? { ...r, action: checked ? 'add' : 'skip' } : r
+                                  ))
+                                }}
+                              />
+                            </TableCell>
+                            <TableCell className="text-sm">{(row.csvData as CustomerCSVRow).originalName}</TableCell>
+                            <TableCell className="text-sm">{getCellValue(row.csvData, 'furigana')}</TableCell>
+                            <TableCell className="text-sm">{row.possibleSamePerson?.map(p => p.name).join('、')}</TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                </div>
+              )}
+
               {/* 新規データ（プレビュー） */}
               {newRows.length > 0 && (
                 <div>
@@ -891,7 +1094,7 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
                           <TableRow key={index}>
                             {config.columns.map(col => (
                               <TableCell key={col.key}>
-                                {getCellValue(row.csvData, col.key)}
+                                {getRowValue(row, col.key)}
                               </TableCell>
                             ))}
                           </TableRow>
@@ -952,7 +1155,7 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
             >
               {importing ? 'インポート中...' : (
                 <>
-                  {newRows.length + exactMatchAddCount}件追加
+                  {addCount}件追加
                   {(overwriteCount + idMatchOverwriteCount) > 0 && ` + ${overwriteCount + idMatchOverwriteCount}件上書き`}
                 </>
               )}

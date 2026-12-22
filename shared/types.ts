@@ -634,6 +634,7 @@ export interface CustomerMaster {
   name: string;
   isDuplicate?: boolean; // 同姓同名フラグ。sanitize で欠損ケースあり (#338)
   furigana?: string;     // Firestore 実態で欠損ケースあり、sanitize で undefined 正規化 (#338)
+  officialName?: string; // 正式表記(旧字体など)。表示用で、照合・同姓同名判定には使わない(ADR-0034)
   careManagerName?: string; // 担当ケアマネジャー名
   aliases?: string[];  // 許容される別表記（例: ["田中　太郎", "たなか太郎"]）
   notes?: string;      // 区別用補足情報（例: "北名古屋在住"）
