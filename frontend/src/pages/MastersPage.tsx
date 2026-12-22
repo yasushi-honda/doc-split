@@ -63,6 +63,7 @@ import {
   useDeleteCareManager,
   useBulkImportCareManagersWithActions,
   DuplicateError,
+  MasterEditError,
   ShortMasterRejectedError,
   type ImportAction,
   type BulkImportResultDetailed,
@@ -70,6 +71,12 @@ import {
 import { useSettings, useUpdateSettings } from '@/hooks/useSettings'
 import { CsvImportModal } from '@/components/CsvImportModal'
 import type { CustomerCSVRow, OfficeCSVRow, CareManagerCSVRow, DocumentTypeCSVRow } from '@/lib/csvParser'
+
+const editErrorMessage = (error: unknown) => {
+  if (error instanceof MasterEditError) return error.message
+  console.error('Failed to update master:', error)
+  return '更新に失敗しました'
+}
 
 // 汎用データ型
 type AnyCSVData = CustomerCSVRow | OfficeCSVRow | CareManagerCSVRow | DocumentTypeCSVRow
@@ -723,29 +730,36 @@ function DocumentTypesMaster() {
 
   const handleUpdate = async () => {
     if (!editingDoc) return
-    await updateDocumentType.mutateAsync({
-      originalName: editingDoc.name,
-      name: formName,
-      dateMarker: formDateMarker,
-      category: formCategory,
-      keywords: formKeywords,
-    })
-    // エイリアス差分をAPI経由で同期（書類種別はnameがID）
-    const newAliases = formAliases.trim()
-      ? formAliases.split(/[,|]/).map(a => a.trim()).filter(a => a)
-      : []
-    await syncAliases('document', editingDoc.name, editingDoc.aliases || [], newAliases)
-    resetForm()
-    setEditingDoc(null)
+    setFormError(null)
+    try {
+      const savedId = await updateDocumentType.mutateAsync({
+        id: editingDoc.id!, // 一覧の取得で必ず設定される
+        originalName: editingDoc.name,
+        name: formName,
+        dateMarker: formDateMarker,
+        category: formCategory,
+        keywords: formKeywords,
+      })
+      // エイリアス差分をAPI経由で同期
+      const newAliases = formAliases.trim()
+        ? formAliases.split(/[,|]/).map(a => a.trim()).filter(a => a)
+        : []
+      await syncAliases('document', savedId, editingDoc.aliases || [], newAliases)
+      resetForm()
+      setEditingDoc(null)
+    } catch (error) {
+      setFormError(editErrorMessage(error))
+    }
   }
 
   const handleDelete = async () => {
     if (!deleteTarget) return
-    await deleteDocumentType.mutateAsync(deleteTarget.name)
+    await deleteDocumentType.mutateAsync(deleteTarget.id!)
     setDeleteTarget(null)
   }
 
   const openEdit = (doc: DocumentMaster) => {
+    setFormError(null)
     setFormName(doc.name)
     setFormDateMarker(doc.dateMarker ?? '')
     setFormCategory(doc.category ?? '')
@@ -832,7 +846,7 @@ function DocumentTypesMaster() {
                 </TableRow>
               ) : (
                 filteredDocs?.map((doc) => (
-                  <TableRow key={doc.name}>
+                  <TableRow key={doc.id}>
                     <TableCell className="font-medium">{doc.name}</TableCell>
                     <TableCell>{doc.dateMarker || '-'}</TableCell>
                     <TableCell>
@@ -960,6 +974,11 @@ function DocumentTypesMaster() {
               <DialogTitle>書類種別編集</DialogTitle>
             </DialogHeader>
             <div className="space-y-4 py-4">
+              {formError && (
+                <div role="alert" className="text-sm text-red-600 bg-red-50 p-3 rounded-md">
+                  {formError}
+                </div>
+              )}
               <div className="space-y-2">
                 <Label>書類名</Label>
                 <Input
@@ -1142,28 +1161,35 @@ function OfficesMaster() {
 
   const handleUpdate = async () => {
     if (!editingOffice) return
-    await updateOffice.mutateAsync({
-      originalName: editingOffice.name,
-      name: formName,
-      shortName: formShortName,
-      notes: formNotes.trim() || undefined,
-    })
-    // エイリアス差分をAPI経由で同期
-    const newAliases = formAliases.trim()
-      ? formAliases.split(/[,|]/).map(a => a.trim()).filter(a => a)
-      : []
-    await syncAliases('office', editingOffice.id, editingOffice.aliases || [], newAliases)
-    resetForm()
-    setEditingOffice(null)
+    setFormError(null)
+    try {
+      const savedId = await updateOffice.mutateAsync({
+        id: editingOffice.id,
+        originalName: editingOffice.name,
+        name: formName,
+        shortName: formShortName,
+        notes: formNotes.trim(), // 空文字は「消去」
+      })
+      // エイリアス差分をAPI経由で同期
+      const newAliases = formAliases.trim()
+        ? formAliases.split(/[,|]/).map(a => a.trim()).filter(a => a)
+        : []
+      await syncAliases('office', savedId, editingOffice.aliases || [], newAliases)
+      resetForm()
+      setEditingOffice(null)
+    } catch (error) {
+      setFormError(editErrorMessage(error))
+    }
   }
 
   const handleDelete = async () => {
     if (!deleteTarget) return
-    await deleteOffice.mutateAsync(deleteTarget.name)
+    await deleteOffice.mutateAsync(deleteTarget.id)
     setDeleteTarget(null)
   }
 
   const openEdit = (office: OfficeMaster) => {
+    setFormError(null)
     setFormName(office.name)
     setFormShortName(office.shortName || '')
     setFormNotes(office.notes || '')
@@ -1272,7 +1298,7 @@ function OfficesMaster() {
                 </TableRow>
               ) : (
                 filteredOffices?.map((office) => (
-                  <TableRow key={office.name}>
+                  <TableRow key={office.id}>
                     <TableCell className="font-medium">{office.name}</TableCell>
                     <TableCell>{office.shortName || '-'}</TableCell>
                     <TableCell className="max-w-[200px]">
@@ -1401,6 +1427,11 @@ function OfficesMaster() {
               <DialogTitle>事業所編集</DialogTitle>
             </DialogHeader>
             <div className="space-y-4 py-4">
+              {formError && (
+                <div role="alert" className="text-sm text-red-600 bg-red-50 p-3 rounded-md">
+                  {formError}
+                </div>
+              )}
               <div className="space-y-2">
                 <Label>事業所名</Label>
                 <Input
@@ -1534,22 +1565,29 @@ function CareManagersMaster() {
 
   const handleUpdate = async () => {
     if (!editingCM) return
-    await updateCareManager.mutateAsync({
-      originalName: editingCM.name,
-      name: formName,
-      email: formEmail.trim() || undefined,
-    })
-    resetForm()
-    setEditingCM(null)
+    setFormError(null)
+    try {
+      await updateCareManager.mutateAsync({
+        id: editingCM.id!, // 一覧の取得で必ず設定される
+        originalName: editingCM.name,
+        name: formName,
+        email: formEmail.trim(), // 空文字は「消去」
+      })
+      resetForm()
+      setEditingCM(null)
+    } catch (error) {
+      setFormError(editErrorMessage(error))
+    }
   }
 
   const handleDelete = async () => {
     if (!deleteTarget) return
-    await deleteCareManager.mutateAsync(deleteTarget.name)
+    await deleteCareManager.mutateAsync(deleteTarget.id!)
     setDeleteTarget(null)
   }
 
   const openEdit = (cm: CareManagerMaster) => {
+    setFormError(null)
     setFormName(cm.name)
     setFormEmail(cm.email || '')
     setEditingCM(cm)
@@ -1640,7 +1678,7 @@ function CareManagersMaster() {
                 </TableRow>
               ) : (
                 filteredCMs?.map((cm) => (
-                  <TableRow key={cm.name}>
+                  <TableRow key={cm.id}>
                     <TableCell className="font-medium">{cm.name}</TableCell>
                     <TableCell className="text-gray-500">{cm.email || '-'}</TableCell>
                     <TableCell>
@@ -1718,6 +1756,11 @@ function CareManagersMaster() {
               <DialogTitle>ケアマネジャー編集</DialogTitle>
             </DialogHeader>
             <div className="space-y-4 py-4">
+              {formError && (
+                <div role="alert" className="text-sm text-red-600 bg-red-50 p-3 rounded-md">
+                  {formError}
+                </div>
+              )}
               <div className="space-y-2">
                 <Label>ケアマネジャー名</Label>
                 <Input

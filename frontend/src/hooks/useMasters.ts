@@ -14,6 +14,7 @@ import {
   setDoc,
   deleteDoc,
   updateDoc,
+  runTransaction,
   serverTimestamp,
   type QuerySnapshot,
   type DocumentData,
@@ -408,6 +409,7 @@ function normalizeKeywords(value: unknown): string[] {
 async function fetchDocumentTypes(): Promise<DocumentMaster[]> {
   const snapshot = await getDocs(collection(db, COLLECTION_PATHS.documents))
   return snapshot.docs.map((doc) => ({
+    id: doc.id,
     name: doc.data().name as string,
     // #338: shared 側の optional と整合させる honesty cast。silent force cast 禁止。
     dateMarker: doc.data().dateMarker as string | undefined,
@@ -459,6 +461,7 @@ export function useAddDocumentType() {
 }
 
 interface UpdateDocumentTypeParams {
+  id: string
   originalName: string
   name: string
   dateMarker: string
@@ -466,18 +469,68 @@ interface UpdateDocumentTypeParams {
   keywords?: string // セミコロン区切りの文字列
 }
 
-async function updateDocumentType(params: UpdateDocumentTypeParams): Promise<void> {
-  // 名前が変わった場合は削除して再作成
-  if (params.originalName !== params.name) {
-    await deleteDoc(doc(db, COLLECTION_PATHS.documents, params.originalName))
+/** 利用者に文面をそのまま表示する、マスター編集の失敗 */
+export class MasterEditError extends Error {}
+
+/**
+ * 対象は必ずIDで指定する(同名の2件目は自動採番IDのため、名前をIDとみなすと別の行が変わる)。
+ * IDが名前と一致する行の名前変更だけ、項目を引き継いで新しい名前のIDへ移し替える。
+ * 自動採番IDの行は、書類からの参照を保つためIDを変えずに更新する。
+ * 戻り値は編集後のドキュメントID。
+ */
+async function saveMasterEdit(
+  path: string,
+  id: string,
+  originalName: string,
+  data: DocumentData & { name: string }
+): Promise<string> {
+  const currentRef = doc(db, path, id)
+  if (data.name === originalName || id !== originalName) {
+    await updateDoc(currentRef, data)
+    return id
   }
-  const docRef = doc(db, COLLECTION_PATHS.documents, params.name)
-  await setDoc(docRef, {
-    name: params.name,
-    dateMarker: params.dateMarker,
-    category: params.category,
-    keywords: normalizeKeywords(params.keywords),
+  const targetRef = doc(db, path, data.name)
+  return runTransaction(db, async (transaction) => {
+    const current = await transaction.get(currentRef)
+    // 別の画面で先に移し替え・削除された場合に、行を作り直さない
+    if (!current.exists()) {
+      throw new MasterEditError('編集対象が見つかりません。画面を再読み込みしてください')
+    }
+    if ((await transaction.get(targetRef)).exists()) {
+      throw new MasterEditError(`「${data.name}」は既に登録されています`)
+    }
+    const carried: DocumentData = { ...current.data(), ...data }
+    // 本体に id を持つドキュメント(ケアマネ)は、移し替え先のIDに合わせる
+    if ('id' in carried) carried.id = targetRef.id
+    transaction.set(targetRef, carried)
+    transaction.delete(currentRef)
+    return targetRef.id
   })
+}
+
+/** 書類種別・ケアマネは同名を持てない(自動採番IDの行も含めて確認する) */
+async function assertNameNotUsed(path: string, id: string, name: string): Promise<void> {
+  const snapshot = await getDocs(collection(db, path))
+  if (snapshot.docs.some((d) => d.id !== id && d.data().name === name)) {
+    throw new MasterEditError(`「${name}」は既に登録されています`)
+  }
+}
+
+async function updateDocumentType(params: UpdateDocumentTypeParams): Promise<string> {
+  if (params.originalName !== params.name) {
+    await assertNameNotUsed(COLLECTION_PATHS.documents, params.id, params.name)
+  }
+  return saveMasterEdit(
+    COLLECTION_PATHS.documents,
+    params.id,
+    params.originalName,
+    {
+      name: params.name,
+      dateMarker: params.dateMarker,
+      category: params.category,
+      keywords: normalizeKeywords(params.keywords),
+    }
+  )
 }
 
 export function useUpdateDocumentType() {
@@ -490,8 +543,8 @@ export function useUpdateDocumentType() {
   })
 }
 
-async function deleteDocumentType(name: string): Promise<void> {
-  await deleteDoc(doc(db, COLLECTION_PATHS.documents, name))
+async function deleteDocumentType(id: string): Promise<void> {
+  await deleteDoc(doc(db, COLLECTION_PATHS.documents, id))
 }
 
 // ============================================
@@ -712,8 +765,8 @@ export function useAddOffice() {
   })
 }
 
-async function deleteOffice(name: string): Promise<void> {
-  await deleteDoc(doc(db, COLLECTION_PATHS.offices, name))
+async function deleteOffice(id: string): Promise<void> {
+  await deleteDoc(doc(db, COLLECTION_PATHS.offices, id))
 }
 
 export function useDeleteOffice() {
@@ -727,31 +780,31 @@ export function useDeleteOffice() {
 }
 
 interface UpdateOfficeParams {
+  id: string
   originalName: string
   name: string
   shortName?: string
   notes?: string
 }
 
-async function updateOffice(params: UpdateOfficeParams): Promise<void> {
+async function updateOffice(params: UpdateOfficeParams): Promise<string> {
   const normalizedName = normalizeName(params.name)
-  const normalizedShortName = params.shortName ? normalizeName(params.shortName) : ''
-
-  // 名前が変わった場合は削除して再作成
-  if (params.originalName !== normalizedName) {
-    await deleteDoc(doc(db, COLLECTION_PATHS.offices, params.originalName))
-  }
-
-  const docRef = doc(db, COLLECTION_PATHS.offices, normalizedName)
-  const data: Record<string, unknown> = {
+  const data: DocumentData & { name: string } = {
     name: normalizedName,
-    shortName: normalizedShortName,
+    shortName: params.shortName ? normalizeName(params.shortName) : '',
   }
   // notes は空文字の場合も保存（削除のため）
   if (params.notes !== undefined) {
     data.notes = params.notes || null
   }
-  await setDoc(docRef, data)
+  // 名前が変わる場合は、同名の有無を判定し直す
+  if (params.originalName !== normalizedName) {
+    const snapshot = await getDocs(collection(db, COLLECTION_PATHS.offices))
+    data.isDuplicate = snapshot.docs.some(
+      (d) => d.id !== params.id && d.data().name === normalizedName
+    )
+  }
+  return saveMasterEdit(COLLECTION_PATHS.offices, params.id, params.originalName, data)
 }
 
 export function useUpdateOffice() {
@@ -893,8 +946,8 @@ export function useAddCareManager() {
   })
 }
 
-async function deleteCareManager(name: string): Promise<void> {
-  await deleteDoc(doc(db, COLLECTION_PATHS.caremanagers, name))
+async function deleteCareManager(id: string): Promise<void> {
+  await deleteDoc(doc(db, COLLECTION_PATHS.caremanagers, id))
 }
 
 export function useDeleteCareManager() {
@@ -908,28 +961,27 @@ export function useDeleteCareManager() {
 }
 
 interface UpdateCareManagerParams {
+  id: string
   originalName: string
   name: string
   email?: string
 }
 
-async function updateCareManager(params: UpdateCareManagerParams): Promise<void> {
+async function updateCareManager(params: UpdateCareManagerParams): Promise<string> {
   const normalizedName = normalizeName(params.name)
-
-  // 名前が変わった場合は削除して再作成
-  if (params.originalName !== normalizedName) {
-    await deleteDoc(doc(db, COLLECTION_PATHS.caremanagers, params.originalName))
-  }
-
-  const docRef = doc(db, COLLECTION_PATHS.caremanagers, normalizedName)
-  const data: Record<string, unknown> = {
-    id: docRef.id,
-    name: normalizedName,
-  }
+  const data: DocumentData & { name: string } = { name: normalizedName }
   if (params.email !== undefined) {
     data.email = params.email || null // 空文字の場合はnullに
   }
-  await setDoc(docRef, data, { merge: true })
+  if (params.originalName !== normalizedName) {
+    await assertNameNotUsed(COLLECTION_PATHS.caremanagers, params.id, normalizedName)
+  }
+  return saveMasterEdit(
+    COLLECTION_PATHS.caremanagers,
+    params.id,
+    params.originalName,
+    data
+  )
 }
 
 export function useUpdateCareManager() {
