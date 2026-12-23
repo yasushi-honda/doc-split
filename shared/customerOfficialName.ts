@@ -5,6 +5,11 @@
  */
 import { stripInternalSpaces } from './customerIdentity';
 
+// 置換文字と私用領域(外字)。字形を表示できないため、正式表記へ自動では入れない
+const UNREADABLE = /[\uFFFD\uE000-\uF8FF\u{F0000}-\u{10FFFD}]/u;
+
+export const hasUnreadableChar = (value: string): boolean => UNREADABLE.test(value);
+
 export interface OfficialNameSource {
   id: string;
   name?: unknown;

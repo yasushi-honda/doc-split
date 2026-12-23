@@ -2,10 +2,9 @@
  * 利用者名の正式表記(officialName)の値の決め方(ADR-0034)。
  * 表示用の別の欄で、照合・同姓同名判定には使わない。
  */
+import { hasUnreadableChar } from '@shared/customerOfficialName'
 import { normalizeName } from './textNormalizer'
 
-// 置換文字と私用領域(外字)。字形を表示できないため自動では収集せず、手入力の対象にする
-const UNREADABLE = /[\uFFFD\uE000-\uF8FF\u{F0000}-\u{10FFFD}]/u
 
 const stripSpaces = (s: string): string => s.replace(/\s+/g, '')
 
@@ -17,7 +16,7 @@ export function cleanOfficialName(raw: string | null | undefined): string {
 /** 原表記が保存名の別の表記(旧字体など)なら返す。undefined は「変更しない」 */
 export function deriveOfficialName(raw: string | null | undefined, storedName: string): string | undefined {
   const cleaned = cleanOfficialName(raw)
-  if (!cleaned || UNREADABLE.test(cleaned)) return undefined
+  if (!cleaned || hasUnreadableChar(cleaned)) return undefined
   if (normalizeName(cleaned) !== storedName) return undefined
   return stripSpaces(cleaned) === stripSpaces(storedName) ? undefined : cleaned
 }

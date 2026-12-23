@@ -35,7 +35,7 @@ function isOlderSpelling(alias: string, stored: string): boolean {
 }
 
 /** 別表記のうち、保存名より前の表記とみられるもの(=元の表記の候補) */
-function variantAliases(master: AuditMaster): string[] {
+export function variantAliases(master: Pick<AuditMaster, 'name' | 'aliases'>): string[] {
   const { name, aliases } = master;
   if (typeof name !== 'string' || !Array.isArray(aliases)) return [];
   const own = stripInternalSpaces(name);
