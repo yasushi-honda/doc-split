@@ -57,6 +57,7 @@ import {
 } from '@/hooks/useMasters'
 import { normalizeName } from '@/lib/textNormalizer'
 import { cleanOfficialName, deriveOfficialName, furiganaKey } from '@/lib/officialName'
+import { isKaipokeHeader } from '@/lib/kaipokeCsv'
 import { isOriginalNotationMissing } from '@/lib/originalNotationAlias'
 import {
   canonicalizeAliasesForCompare,
@@ -229,6 +230,7 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
   const [textWarning, setTextWarning] = useState<CSVTextAnalysis | null>(null)
   // フリガナが全行で空だと、字が違う同じ方を検出できない
   const [noFurigana, setNoFurigana] = useState(false)
+  const [kaipokeFile, setKaipokeFile] = useState(false)
   const [importing, setImporting] = useState(false)
   const [checkingDuplicates, setCheckingDuplicates] = useState(false)
   const [result, setResult] = useState<BulkImportResultDetailed | null>(null)
@@ -332,6 +334,7 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
     setResult(null)
     setTextWarning(null)
     setNoFurigana(false)
+    setKaipokeFile(false)
     setFileName(file.name)
 
     try {
@@ -342,6 +345,14 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
 
       if (rows.length === 0) {
         setError('CSVにデータがありません')
+        setPreviewData([])
+        return
+      }
+
+      // カイポケの出力をここで取り込むと、備考が区別用メモを上書きする。専用の画面へ案内する
+      if (type === 'customer' && isKaipokeHeader(Object.keys(rows[0]!))) {
+        setError('これはカイポケから出力したCSVです。この画面では取り込めません。下の「カイポケから取り込む」を使ってください')
+        setKaipokeFile(true)
         setPreviewData([])
         return
       }
@@ -603,6 +614,7 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
     setPreviewData([])
     setTextWarning(null)
     setNoFurigana(false)
+    setKaipokeFile(false)
     setError(null)
     setResult(null)
     onClose()
@@ -715,7 +727,12 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
             <Alert variant="destructive">
               <AlertCircle className="h-4 w-4" />
               <AlertTitle>エラー</AlertTitle>
-              <AlertDescription>{error}</AlertDescription>
+              <AlertDescription>
+                {error}
+                {kaipokeFile && (
+                  <a className="mt-2 block font-medium underline" href="/masters/kaipoke-import">カイポケから取り込む</a>
+                )}
+              </AlertDescription>
             </Alert>
           )}
 

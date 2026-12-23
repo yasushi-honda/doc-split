@@ -223,6 +223,7 @@ DocSplitのデータはすべてCloud Firestoreに格納される。
 | isDuplicate | boolean | Yes | 同姓同名フラグ |
 | furigana | string | Yes | ふりがな（照合用） |
 | officialName | string | No | 正式表記（旧字体など）。表示用で、OCR照合・同姓同名判定には使わない。CSV取込・利用者の追加/編集で設定（ADR-0034） |
+| kaipokeNames | string[] | No | カイポケ取込で同じ方と確認した元の名前。取込時の本人確認にだけ使う（ADR-0035） |
 | careManagerName | string | No | 担当ケアマネジャー名 |
 | notes | string | No | 区別用補足情報（例: "北名古屋在住"） |
 | isContractEnded | boolean | No | 契約終了フラグ。未設定は契約中扱い。trueの場合、書類画面では既定で確認済み・未確認（選択待ち含む）を問わず書類が非表示になる（Issue #1033、`/settings/app`のshowContractEndedCustomersで既定値を切替可能）。このフィールドのみ全スタッフが更新可（書類画面の利用者別タブから切替。2026-10-27） |

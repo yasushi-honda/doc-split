@@ -82,6 +82,7 @@ function mapCustomerMastersSnapshot(snapshot: QuerySnapshot<DocumentData>): Cust
     notes: doc.data().notes as string | undefined,
     aliases: doc.data().aliases as string[] | undefined,
     officialName: (doc.data().officialName || undefined) as string | undefined,
+    kaipokeNames: doc.data().kaipokeNames as string[] | undefined,
     isContractEnded: doc.data().isContractEnded as boolean | undefined,
   }))
 }

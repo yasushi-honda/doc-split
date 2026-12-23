@@ -4,6 +4,7 @@
  */
 
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import {
   Users,
   FileText,
@@ -350,6 +351,12 @@ function CustomersMaster() {
           >
             <Download className="h-4 w-4 mr-1" />
             エクスポート
+          </Button>
+          <Button asChild size="sm">
+            <Link to="/masters/kaipoke-import">
+              <Upload className="h-4 w-4 mr-1" />
+              カイポケから取り込む
+            </Link>
           </Button>
           <Button
             variant="outline"

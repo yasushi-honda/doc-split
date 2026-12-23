@@ -40,7 +40,7 @@ export function parseCSV(content: string): Record<string, string>[] {
 /**
  * CSV全体をレコード(フィールド配列)の配列にパース（ダブルクォート対応・クォート内改行対応）
  */
-function parseCSVRecords(content: string): string[][] {
+export function parseCSVRecords(content: string): string[][] {
   const records: string[][] = []
   let currentRecord: string[] = []
   let current = ''

@@ -8,6 +8,7 @@ import { ProcessingHistoryPage } from '@/pages/ProcessingHistoryPage'
 import { SettingsPage } from '@/pages/SettingsPage'
 import { ErrorsPage } from '@/pages/ErrorsPage'
 import { MastersPage } from '@/pages/MastersPage'
+import { KaipokeImportPage } from '@/pages/KaipokeImportPage'
 import { HelpPage } from '@/pages/HelpPage'
 import { Layout } from '@/components/Layout'
 
@@ -80,6 +81,14 @@ export default function App() {
             element={
               <AdminRoute>
                 <MastersPage />
+              </AdminRoute>
+            }
+          />
+          <Route
+            path="masters/kaipoke-import"
+            element={
+              <AdminRoute>
+                <KaipokeImportPage />
               </AdminRoute>
             }
           />
