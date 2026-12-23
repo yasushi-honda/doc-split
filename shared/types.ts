@@ -637,6 +637,7 @@ export interface CustomerMaster {
   officialName?: string; // 正式表記(旧字体など)。表示用で、照合・同姓同名判定には使わない(ADR-0034)
   careManagerName?: string; // 担当ケアマネジャー名
   aliases?: string[];  // 許容される別表記（例: ["田中　太郎", "たなか太郎"]）
+  kaipokeNames?: string[]; // カイポケ取込で同じ方と確認した元の名前。取込時の本人確認にだけ使う(ADR-0035)
   notes?: string;      // 区別用補足情報（例: "北名古屋在住"）
   isContractEnded?: boolean; // 契約終了フラグ。未設定は契約中扱い（Issue #1033）
 }

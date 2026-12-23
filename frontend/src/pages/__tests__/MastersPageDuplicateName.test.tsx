@@ -4,6 +4,7 @@
  */
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 
 const { update, mutation, list, sameName } = vi.hoisted(() => {
   const update = vi.fn()
@@ -62,7 +63,7 @@ describe('MastersPage: 同名マスターがある一覧の絞り込み', () => 
   afterEach(cleanup)
 
   it.each(['書類種別', '事業所', 'ケアマネ'])('%s: 絞り込みと消去を繰り返しても行が正しい', (tab) => {
-    render(<MastersPage />)
+    render(<MastersPage />, { wrapper: MemoryRouter })
     fireEvent.mouseDown(screen.getByRole('tab', { name: tab }))
     const input = screen.getByPlaceholderText(/検索/)
     const type = (value: string) => fireEvent.change(input, { target: { value } })
@@ -79,7 +80,7 @@ describe('MastersPage: 同名マスターがある一覧の絞り込み', () => 
 
   it.each(['書類種別', '事業所', 'ケアマネ'])('%s: 保存に失敗したら編集画面に理由を出す', async (tab) => {
     update.mockRejectedValueOnce(new Error('boom'))
-    render(<MastersPage />)
+    render(<MastersPage />, { wrapper: MemoryRouter })
     fireEvent.mouseDown(screen.getByRole('tab', { name: tab }))
     fireEvent.click(within(bodyRows()[0]!).getAllByRole('button')[0]!)
     fireEvent.click(screen.getByRole('button', { name: /保存|更新/ }))
