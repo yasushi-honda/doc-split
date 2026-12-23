@@ -47,6 +47,10 @@ export function planOfficialNamesFromAliases(
   return { targets, ambiguous, learnedOnly };
 }
 
+/** 戻すときに完全一致で照合できるよう、Firestoreの時刻を丸めずに出す */
+export const formatUpdateTime = (t: { seconds: number; nanoseconds: number }): string =>
+  `${t.seconds}.${String(t.nanoseconds).padStart(9, '0')}`;
+
 /** writtenAtは書込み後の更新時刻。戻すときに、後から直された利用者を消さないための照合に使う */
 export const formatPlanLine = (action: 'SET' | 'SKIP', customerId: string, writtenAt?: string): string =>
   `  ${action}: ${customerId}${writtenAt ? ` updateTime=${writtenAt}` : ''}`;

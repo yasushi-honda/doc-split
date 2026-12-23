@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { planOfficialNamesFromAliases, formatPlanLine, formatAliasSummary } from './officialNameFromAliases';
+import { planOfficialNamesFromAliases, formatPlanLine, formatAliasSummary, formatUpdateTime } from './officialNameFromAliases';
 
 const one = (master: Record<string, unknown>) =>
   planOfficialNamesFromAliases([{ id: 'a', ...master }]).targets;
@@ -46,6 +46,10 @@ test('学習で追加された別表記は根拠にしない', () => {
 
 test('読めない字を含む別表記は書かない', () => {
   assert.deepEqual(one({ name: '沢村\uFFFD', aliases: ['澤村\uFFFD'] }), []);
+});
+
+test('戻し用の時刻は丸めずに秒とナノ秒で出す', () => {
+  assert.equal(formatUpdateTime({ seconds: 1766559600, nanoseconds: 1234000 }), '1766559600.001234000');
 });
 
 test('出力は利用者IDと件数だけで、氏名を含まない', () => {

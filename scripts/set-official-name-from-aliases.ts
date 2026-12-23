@@ -5,8 +5,9 @@
  * 対象は、正式表記が未設定で、旧字体の別表記が1つに定まる利用者だけ。name・別表記は変えない。
  * 既定はdry-run。--execute には --expected-count が必須(件数が違えば1件も書かずに中断)。
  * 戻すときは、SET行の利用者のうち、今の更新時刻がSET行の updateTime と同じものだけ officialName を削除する
- * (実行前は未設定。時刻が違えば後から直されているので残す)。
+ * (実行前は未設定。時刻が違えば後から直されているので残す)。updateTimeは「秒.ナノ秒」。
  * 学習で追加された別表記(aliasLearningLogs)と読めない字は根拠にしない。書込みは dev と kanameone だけ。
+ * 限界: addMasterAlias は別表記と履歴を別々に書くため、履歴の書込みに失敗した別表記は学習分と区別できない。
  * ログは公開CIに出るため、利用者IDと件数だけを出す。
  *
  * 実行は Run Operations Script(GitHub Actions)から。
@@ -16,6 +17,7 @@ import { assertExpectedCount } from './lib/driveExportBackfillHelpers';
 import {
   formatAliasSummary,
   formatPlanLine,
+  formatUpdateTime,
   planOfficialNamesFromAliases,
   type AliasCounts,
 } from './lib/officialNameFromAliases';
@@ -76,7 +78,7 @@ async function main(): Promise<void> {
         { officialName: target.officialName },
         { lastUpdateTime: doc.updateTime }
       );
-      console.log(formatPlanLine('SET', target.id, result.writeTime.toDate().toISOString()));
+      console.log(formatPlanLine('SET', target.id, formatUpdateTime(result.writeTime)));
       counts.updated++;
     } catch (error) {
       const code = (error as { code?: number }).code;
