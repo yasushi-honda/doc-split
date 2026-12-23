@@ -115,6 +115,8 @@ on:
           - reset-document-to-pending --doc-id --dry-run
           - reset-document-to-pending --doc-id --execute
           - audit-customer-official-name
+          - set-official-name-from-aliases --dry-run
+          - set-official-name-from-aliases --execute --expected-count
           - audit-storage-mismatch
           - audit-storage-mismatch --no-orphans
           - audit-storage-mismatch --no-collisions
@@ -599,7 +601,7 @@ jobs:
           # backfill-confirm-on-verify --limit/--expected-count(Issue #1034/#1043、
           # backfill-drive-exportと同一のcanary安全策)。値省略は誤操作(無制限全件処理)に
           # つながるため、backfill-drive-exportと同一パターンで明示値を必須化する。
-          if [ "$SCRIPT_NAME" = "backfill-confirm-on-verify" ] || [ "$SCRIPT_NAME" = "backfill-customer-id-link" ]; then
+          if [ "$SCRIPT_NAME" = "backfill-confirm-on-verify" ] || [ "$SCRIPT_NAME" = "backfill-customer-id-link" ] || [ "$SCRIPT_NAME" = "set-official-name-from-aliases" ]; then
             if echo "$SCRIPT_ARGS" | grep -q -- '--limit'; then
               if [ -z "$BACKFILL_LIMIT" ] || ! echo "$BACKFILL_LIMIT" | grep -qE '^[0-9]+$'; then
                 echo "ERROR: backfill_limit must be a non-negative integer when script contains --limit" >&2
@@ -1898,7 +1900,8 @@ jobs:
                [ "$SCRIPT_NAME" = "audit-fax-duplication-inventory" ] || \
                [ "$SCRIPT_NAME" = "preflight-search-counts" ] || \
                [ "$SCRIPT_NAME" = "merge-notation-duplicate-masters" ] || \
-               [ "$SCRIPT_NAME" = "audit-customer-official-name" ]; then
+               [ "$SCRIPT_NAME" = "audit-customer-official-name" ] || \
+               [ "$SCRIPT_NAME" = "set-official-name-from-aliases" ]; then
             # audit-customer-official-name (kanameone相談⑤) は read-only で件数のみ出力する。
             # shared/*.ts と scripts/lib に依存するため ts-node 経由。
             # Issue #432 PR-C 系 script は scripts/lib/* (TypeScript)、seed-dev-data (#528) は
