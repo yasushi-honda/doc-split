@@ -16,6 +16,7 @@ import {
   FIELD_WEIGHTS,
   type TokenField,
 } from '../utils/tokenizer';
+import { buildQueryAliases, loadOfficialNameMasters, type QueryWordAlias } from './officialNameQuery';
 import {
   compareSearchResults,
   safeToMillis,
@@ -90,6 +91,8 @@ interface SearchResult {
 interface SearchResultDocument {
   id: string;
   fileName: string;
+  /** 画面が利用者の正式表記を解決するためのID(ADR-0034)。未設定の書類には付かない */
+  customerId?: string;
   customerName: string;
   officeName: string;
   documentType: string;
@@ -143,7 +146,8 @@ const MAX_MATCH_SCAN = 3000;
 const MATCH_FETCH_CHUNK = 200;
 /** 照合に使うフィールドだけを取得する(ocrResult 等の大きいフィールドで 256MiB を圧迫しない) */
 const MATCH_FETCH_FIELDS = [
-  'customerName', 'officeName', 'documentType', 'fileName', 'status', 'isSplitSource', 'fileDate', 'processedAt',
+  'customerId', 'customerName', 'officeName', 'documentType', 'fileName', 'status', 'isSplitSource', 'fileDate',
+  'processedAt',
 ] as const;
 
 function getCacheKey(query: string, limit: number, offset: number, contract: number = 1): string {
@@ -189,6 +193,81 @@ export function invalidateSearchCache(): void {
 // 検索ロジック
 // ============================================
 
+/** 索引1件のposting(正規の postings マップと、ルート直下の postings.docId 形式の両方) */
+function forEachPosting(
+  snapshot: FirebaseFirestore.DocumentSnapshot,
+  process: (docId: string, posting: Posting) => void
+): void {
+  const indexData = snapshot.data() as SearchIndex;
+  if (indexData.postings) {
+    for (const [docId, posting] of Object.entries(indexData.postings)) {
+      process(docId, posting);
+    }
+  }
+  const rawData = snapshot.data() as Record<string, unknown>;
+  for (const [key, value] of Object.entries(rawData)) {
+    if (key.startsWith('postings.') && typeof value === 'object' && value !== null) {
+      process(key.replace('postings.', ''), value as Posting);
+    }
+  }
+}
+
+/**
+ * 正式表記の読み替えで増える、完全一致の照合専用の候補(ADR-0034)。
+ * 緩い一致・切り詰め(truncated)の対象になる元の候補は変えない。
+ */
+async function addAliasCandidates(
+  base: MatchCandidate[],
+  docMatchInfo: ReadonlyMap<string, { score: number; matchedWords: Set<number>; matchedTokenIds: Set<string> }>,
+  aliases: QueryWordAlias[],
+  requiredWordIndices: number[],
+  groupIndexByWord: number[]
+): Promise<MatchCandidate[]> {
+  const tokenIds = [...new Set(aliases.flatMap((a) => a.lookupTokens.map(generateTokenId)))];
+  if (tokenIds.length === 0) return base;
+  const snapshots = await db.getAll(...tokenIds.map((id) => db.collection('search_index').doc(id)));
+  const postingsByToken = new Map<string, string[]>();
+  snapshots.forEach((snapshot, i) => {
+    if (!snapshot.exists) return;
+    const docIds: string[] = [];
+    forEachPosting(snapshot, (docId, posting) => {
+      // 利用者名に載っている語だけを対象にする
+      if (getFieldsFromMask(posting.fieldsMask).includes('customer')) docIds.push(docId);
+    });
+    postingsByToken.set(tokenIds[i]!, docIds);
+  });
+
+  // docId → 読み替えで満たせる語と、当たったトークン
+  const hits = new Map<string, { words: Set<number>; tokenIds: Set<string> }>();
+  aliases.forEach((alias, wordIndex) => {
+    for (const tokenId of alias.lookupTokens.map(generateTokenId)) {
+      for (const docId of postingsByToken.get(tokenId) ?? []) {
+        const hit = hits.get(docId) ?? { words: new Set<number>(), tokenIds: new Set<string>() };
+        hit.words.add(wordIndex);
+        hit.tokenIds.add(tokenId);
+        hits.set(docId, hit);
+      }
+    }
+  });
+
+  const known = new Set(base.map((c) => c.docId));
+  const added: MatchCandidate[] = [];
+  for (const [docId, hit] of hits) {
+    if (known.has(docId)) continue;
+    const original = docMatchInfo.get(docId);
+    const satisfied = requiredWordIndices.every(
+      (wordIndex) => hit.words.has(wordIndex) || original?.matchedWords.has(groupIndexByWord[wordIndex]!)
+    );
+    if (!satisfied) continue;
+    added.push({
+      docId,
+      score: original?.score ?? 0,
+      coverage: new Set([...(original?.matchedTokenIds ?? []), ...hit.tokenIds]).size,
+    });
+  }
+  return [...base, ...added];
+}
+
 /** フィールドマスクからフィールドを取得 */
 function getFieldsFromMask(mask: number): TokenField[] {
   const fields: TokenField[] = [];
@@ -214,6 +293,7 @@ function toSearchResultDocument(
   return {
     id: docId,
     fileName: data.fileName || '',
+    ...(data.customerId ? { customerId: data.customerId as string } : {}),
     customerName: data.customerName || '',
     officeName: data.officeName || '',
     documentType: data.documentType || '',
@@ -250,7 +330,7 @@ async function searchByDateRange(range: DateRangeMs, limit: number, offset: numb
       // 結果に使う 5 フィールドだけ読む (ocrResult 等の大きいフィールドで 256MiB を圧迫しない)
       snapshot = await base
         .orderBy('fileDate', 'desc')
-        .select('fileName', 'customerName', 'officeName', 'documentType', 'fileDate')
+        .select('fileName', 'customerId', 'customerName', 'officeName', 'documentType', 'fileDate')
         .limit(Math.min(offset + limit, MAX_GETALL))
         .get();
     }
@@ -318,7 +398,8 @@ export async function scanForExactMatches(
   candidates: MatchCandidate[],
   matchTexts: string[],
   dateRange: DateRangeMs | null,
-  maxScan: number = MAX_MATCH_SCAN // テストで上限を小さくするための引数。本番呼び出しは既定値
+  maxScan: number = MAX_MATCH_SCAN, // テストで上限を小さくするための引数。本番呼び出しは既定値
+  aliases: ReadonlyArray<QueryWordAlias> = []
 ): Promise<{ matches: SortableSearchDoc[]; scanComplete: boolean }> {
   const ordered = [...candidates].sort(
     (a, b) => b.coverage - a.coverage || b.score - a.score || (a.docId < b.docId ? -1 : a.docId > b.docId ? 1 : 0)
@@ -342,7 +423,11 @@ export async function scanForExactMatches(
       const fields = [data.customerName, data.officeName, data.documentType, data.fileName].map((v) =>
         normalizeForMatch(typeof v === 'string' ? v : '')
       );
-      if (!matchTexts.every((text) => fields.some((f) => f.includes(text)))) continue;
+      // 語は、いずれかの項目に含まれるか、利用者名が読み替え先(ADR-0034)なら一致
+      const customerKey = fields[0]!;
+      if (!matchTexts.every((text, w) => fields.some((f) => f.includes(text)) || aliases[w]?.nameKeys.has(customerKey))) {
+        continue;
+      }
 
       matches.push({
         docId: chunk[i]!.docId,
@@ -421,9 +506,10 @@ export const searchDocuments = onCall<SearchRequest>(
     // クエリを単語ごとにトークン化（AND検索用）
     // 候補取得用トークンと、完全一致の照合用文字列は、同じ分割から語ごとに対で作る
     const queryWords = tokenizeQueryWordsForMatch(dateFilters.remainingQuery);
-    const wordTokenGroups = queryWords
-      .map((w) => (useExactMatch ? w.lookupTokens : w.tokens))
-      .filter((tokens) => tokens.length > 0);
+    const wordsWithTokens = queryWords
+      .map((w, wordIndex) => ({ wordIndex, tokens: useExactMatch ? w.lookupTokens : w.tokens }))
+      .filter((w) => w.tokens.length > 0);
+    const wordTokenGroups = wordsWithTokens.map((w) => w.tokens);
     if (wordTokenGroups.length === 0) {
       if (!dateRange) {
         return { documents: [], total: 0, hasMore: false };
@@ -504,21 +590,7 @@ export const searchDocuments = onCall<SearchRequest>(
         }
       };
 
-      // postingsオブジェクトがある場合（正規のフォーマット）
-      if (indexData.postings) {
-        for (const [docId, posting] of Object.entries(indexData.postings)) {
-          processPosting(docId, posting);
-        }
-      }
-
-      // ルートレベルの postings.docId 形式にも対応（互換性対応）
-      const rawData = snapshot.data() as Record<string, unknown>;
-      for (const [key, value] of Object.entries(rawData)) {
-        if (key.startsWith('postings.') && typeof value === 'object' && value !== null) {
-          const docId = key.replace('postings.', '');
-          processPosting(docId, value as Posting);
-        }
-      }
+      forEachPosting(snapshot, processPosting);
     }
 
     // AND検索: すべての単語にマッチしたドキュメントのみを結果に含める
@@ -527,9 +599,38 @@ export const searchDocuments = onCall<SearchRequest>(
       .filter(([, data]) => data.matchedWords.size === requiredWordCount)
       .map(([docId, data]) => ({ docId, score: data.score, coverage: data.matchedTokenIds.size }));
 
-    if (filteredDocs.length === 0) {
+    // 正式表記の読み替え(ADR-0034、contract=2のみ)。読めないときは読み替え無しで続け、結果はキャッシュしない
+    let aliases: QueryWordAlias[] = [];
+    let aliasLoadFailed = false;
+    if (useExactMatch) {
+      try {
+        const masters = await loadOfficialNameMasters(request.data.noCache === true);
+        aliases = buildQueryAliases(queryWords.map((w) => w.matchText), masters);
+      } catch (error) {
+        aliasLoadFailed = true;
+        console.warn('[searchDocuments] official name load failed', { queryLength: query.length, error: String(error) });
+      }
+    }
+    const remember = (result: SearchResult): void => {
+      if (!aliasLoadFailed) setCache(cacheKey, result);
+    };
+    const groupIndexByWord: number[] = [];
+    wordsWithTokens.forEach((w, groupIndex) => {
+      groupIndexByWord[w.wordIndex] = groupIndex;
+    });
+    const exactCandidates = aliases.some((a) => a.lookupTokens.length > 0)
+      ? await addAliasCandidates(
+          filteredDocs,
+          docMatchInfo,
+          aliases,
+          wordsWithTokens.map((w) => w.wordIndex),
+          groupIndexByWord
+        )
+      : filteredDocs;
+
+    if (exactCandidates.length === 0) {
       const result: SearchResult = { documents: [], total: 0, hasMore: false };
-      setCache(cacheKey, result);
+      remember(result);
       return result;
     }
 
@@ -539,7 +640,13 @@ export const searchDocuments = onCall<SearchRequest>(
     // truncated/actualMatchedCount の契約は不変)。
     let exactScanComplete = true;
     if (useExactMatch) {
-      const scan = await scanForExactMatches(filteredDocs, queryWords.map((w) => w.matchText), dateRange);
+      const scan = await scanForExactMatches(
+        exactCandidates,
+        queryWords.map((w) => w.matchText),
+        dateRange,
+        MAX_MATCH_SCAN,
+        aliases
+      );
       exactScanComplete = scan.scanComplete;
       if (scan.matches.length > 0) {
         const matches = scan.matches;
@@ -555,9 +662,15 @@ export const searchDocuments = onCall<SearchRequest>(
           scanComplete: scan.scanComplete,
           resultSetId: computeResultSetId(matches.map((m) => m.docId)),
         };
-        setCache(cacheKey, exactResult);
+        remember(exactResult);
         return exactResult;
       }
+    }
+    // 読み替えの候補しか無く、完全一致も無かった場合(緩い一致の対象は元の候補だけ)
+    if (filteredDocs.length === 0) {
+      const result: SearchResult = { documents: [], total: 0, hasMore: false };
+      remember(result);
+      return result;
     }
 
     // OOM ガード暫定 (Issue #402 段階2)。256MiB Functions で getAll の戻りメモリを
@@ -664,7 +777,7 @@ export const searchDocuments = onCall<SearchRequest>(
       }),
     };
 
-    setCache(cacheKey, result);
+    remember(result);
 
     // perf observability ログ (Issue #402 段階1)
     // 閾値超過時のみ出力。query 自体は PII リスク (顧客名・ファイル名等が含まれ得る) のため

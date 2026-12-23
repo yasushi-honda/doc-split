@@ -834,6 +834,22 @@ describe('exportDocument (ADR-0022 Phase 1)', () => {
       expect(docSnap.data()!.driveExportStatus).to.equal('exporting'); // seedDocumentの初期値のまま
     });
 
+    it('利用者未確定のエラー文は、正式表記があればそれを出す(ADR-0034)', async () => {
+      const docId = await seedDocument({ customerConfirmed: false });
+      await seedCollidingCustomers('鈴木花子', 2);
+      await db.doc(`${MASTER_PATHS.customers}/customer-1`).set({ name: '鈴木花子', officialName: '鈴木華子' });
+      await db.doc(`${MASTER_PATHS.customers}/customer-2`).set({ name: '鈴木花子' });
+      await seedDriveSettings();
+      const { drive } = makeFakeDrive({});
+
+      try {
+        await exportDocument(docId, TEST_RUN_ID, { drive, downloadFile: async () => Buffer.from('x') });
+        expect.fail('CustomerUnconfirmedErrorがthrowされるべき');
+      } catch (error) {
+        expect((error as Error).message).to.include('鈴木華子');
+      }
+    });
+
     it('customerConfirmed:false + 同名マスター1件のみの場合はゲートを通過する(過剰ブロックの解消、Finding 2)', async () => {
       const docId = await seedDocument({ customerConfirmed: false });
       await seedCustomer(); // 「鈴木花子」1件のみ、衝突なし
