@@ -122,7 +122,8 @@ export function MasterSelectField({
     const displayText = getDisplayName(item.officialName ?? item.name, item.notes);
     return (
       <CommandItem
-        key={item.id}
+        // cmdkはvalueが変わらないとkeywordsを登録し直さないため、表記が後から届いたら作り直す
+        key={`${item.id}:${displayText}:${item.name}`}
         // 値はID(表示が同じ別人を区別する)。絞り込みは表示名と保存名のkeywordsで行う
         value={item.id}
         keywords={[displayText, getDisplayName(item.name, item.notes)]}
