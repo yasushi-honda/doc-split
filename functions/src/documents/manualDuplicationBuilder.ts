@@ -15,6 +15,7 @@
 
 import type { FieldValue } from 'firebase-admin/firestore';
 import { generateDisplayFileName } from '../../../shared/generateDisplayFileName';
+import { buildOfficialNameResolver } from '../../../shared/customerOfficialName';
 import { formatFileDateJst, type TimestampLike } from '../../../shared/timestampHelpers';
 import { buildFaxDuplicationMemberOverride } from '../ocr/faxDuplication';
 import {
@@ -147,7 +148,11 @@ export function buildManualDuplicateDocData(input: BuildManualDuplicateInput): R
   const displayFileName = generateDisplayFileName({
     documentType: source.documentType as string | undefined,
     // 正式表記があればファイル名に使う(ADR-0034)。保存する利用者名はnameのまま
-    customerName: target.officialName ?? target.customerName,
+    // 空文字や文字列でない値は使わない(共通の解決規則)
+    customerName:
+      buildOfficialNameResolver([
+        { id: target.customerId, name: target.customerName, officialName: target.officialName },
+      ])(target.customerId, target.customerName) ?? target.customerName,
     officeName: source.officeName as string | undefined,
     fileDate: fileDateForName,
   });

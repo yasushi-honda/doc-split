@@ -840,12 +840,14 @@ export async function applyOcrCompletionTransaction(input: {
             documentType: string;
             customerId?: string | null;
             customerName: string;
+            customerConfirmed?: boolean;
             officeName: string;
           }) =>
             generateDisplayFileName({
               documentType: fields.documentType,
               customerName:
-                input.resolveOfficialName?.(fields.customerId, fields.customerName) ?? fields.customerName,
+                input.resolveOfficialName?.(fields.customerId, fields.customerName, fields.customerConfirmed) ??
+                fields.customerName,
               officeName: fields.officeName,
               fileDate: fileDateFormatted,
             });

@@ -1441,6 +1441,11 @@ describe('useDocumentEdit - ファイル名の正式表記(ADR-0034)', () => {
     expect((await fileNameAfter('t1', 't2', masters)).displayFileName).toContain('高橋一郎')
   })
 
+  it('正式表記が無い利用者どうしの選び直しでは、ファイル名を書き換えない', async () => {
+    const saved = await fileNameAfter('t2', 't1', [{ id: 't1', name: '高橋一郎' }, { id: 't2', name: '高橋一郎' }] as typeof masters)
+    expect(saved).not.toHaveProperty('displayFileName')
+  })
+
   it('一覧が未取得なら保存前に取りに行く', async () => {
     mockFetchCustomers.mockResolvedValueOnce(masters)
     expect((await fileNameAfter('t2', 't1', undefined)).displayFileName).toContain('髙橋一郎')

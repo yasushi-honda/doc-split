@@ -84,7 +84,7 @@ async function backfillOfficialName(): Promise<void> {
 
   await forEachTargetDocument(async (docSnap) => {
     const data = docSnap.data();
-    const officialName = resolve(data.customerId, data.customerName);
+    const officialName = resolve(data.customerId, data.customerName, data.customerConfirmed);
     if (!officialName) return;
     const plan = planOfficialNameFileName(data, officialName);
     if (plan.kind !== 'update') {
@@ -125,7 +125,7 @@ async function main(): Promise<void> {
   console.log(`上書き: ${force ? 'あり（既存displayFileNameも再生成）' : 'なし（未設定のみ対象）'}`);
   if (force) {
     // #334: shared 版サニタイズ (半角 \ / : * ? " < > | + 全角相当 + 制御文字 → "_") を適用。
-    // 詳細は shared/generateDisplayFileName.ts 参照。operator が変化を把握できるよう old → new 差分を CHANGE ログで出す。
+    // 詳細は shared/generateDisplayFileName.ts 参照。operator が変化を把握できるよう 対象の書類IDを CHANGE ログで出す。
     console.log('⚠️  --force: 既存 displayFileName を shared 版サニタイズで再生成します。');
     console.log('    禁止文字 (\\ / : * ? " < > |) や全角相当・制御文字を含む既存値は変換されます（shared 版サニタイズ適用のため）。');
   }
@@ -178,7 +178,8 @@ async function main(): Promise<void> {
         const displayFileName = generateDisplayFileName({
           documentType: data.documentType || undefined,
           customerName:
-            resolveOfficialName(data.customerId, data.customerName) ?? (data.customerName || undefined),
+            resolveOfficialName(data.customerId, data.customerName, data.customerConfirmed) ??
+            (data.customerName || undefined),
           officeName: data.officeName || undefined,
           fileDate: timestampToDateString(data.fileDate as TimestampLike | null | undefined),
         });

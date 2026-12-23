@@ -261,6 +261,8 @@ interface SplitSegment {
     score: number;
     isDuplicate: boolean;
   }>;
+  /** 分割画面で利用者を選んで確定したか(splitDocumentBuilderも参照) */
+  customerConfirmed?: boolean;
   /** 手動選択が必要か（顧客） */
   needsManualCustomerSelection?: boolean;
   /** 手動選択が必要か（事業所） */
@@ -673,7 +675,12 @@ export const splitPdf = onCall(
               };
 
           // displayFileName 生成 (#178 Stage 2 / #182 fallback)
-          const officialName = await resolveOfficialNameById(db, customerId, customerName);
+          const officialName = await resolveOfficialNameById(
+            db,
+            customerId,
+            customerName,
+            segment.customerConfirmed ?? false
+          );
           const displayFileName = generateDisplayFileName({
             documentType,
             customerName: officialName ?? customerName,

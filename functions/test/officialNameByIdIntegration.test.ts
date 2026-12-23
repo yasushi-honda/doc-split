@@ -19,13 +19,25 @@ describe('正式表記の読み出し(ADR-0034)', () => {
   });
 
   it('IDのマスターと名前が一致すれば正式表記を返す', async () => {
-    expect(await resolveOfficialNameById(db, 'a', '沢村恵')).to.equal('澤村惠');
+    expect(await resolveOfficialNameById(db, 'a', '沢村恵', false)).to.equal('澤村惠');
   });
 
   it('IDなし・マスター無し・名前の食い違い・未設定は返さない', async () => {
-    for (const [id, name] of [[null, '沢村恵'], ['gone', '沢村恵'], ['a', '別人'], ['b', '田中太郎']] as const) {
-      expect(await resolveOfficialNameById(db, id, name)).to.equal(undefined);
+    for (const [id, name] of [['gone', '沢村恵'], ['a', '別人'], ['b', '田中太郎']] as const) {
+      expect(await resolveOfficialNameById(db, id, name, true)).to.equal(undefined);
     }
+  });
+
+  it('IDなしでも同名が1人なら返す', async () => {
+    expect(await resolveOfficialNameById(db, null, '沢村恵', true)).to.equal('澤村惠');
+  });
+
+  it('同姓同名は、確定していれば指定IDの表記、未確定なら返さない', async () => {
+    await db.doc('masters/customers/items/c').set({ name: '沢村恵' });
+
+    expect(await resolveOfficialNameById(db, 'a', '沢村恵', true)).to.equal('澤村惠');
+    expect(await resolveOfficialNameById(db, 'a', '沢村恵', false)).to.equal(undefined);
+    expect(await resolveOfficialNameById(db, null, '沢村恵', true)).to.equal(undefined);
   });
 
   it('OCR用のマスター読み込みは正式表記を保持し、未設定はundefined', async () => {
