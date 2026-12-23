@@ -38,7 +38,12 @@ function describe(p: PlannedRow): string[] {
 }
 
 const candidateLabel = (c: CustomerMaster): string => {
-  const extra = [c.careManagerName && `担当: ${c.careManagerName}`, c.notes].filter(Boolean).join(' / ')
+  const extra = [
+    c.furigana,
+    c.officialName && `正式表記: ${c.officialName}`,
+    c.careManagerName && `担当: ${c.careManagerName}`,
+    c.notes,
+  ].filter(Boolean).join(' / ')
   return `登録済み「${c.name}」${extra ? `(${extra})` : ''}と同じ方`
 }
 

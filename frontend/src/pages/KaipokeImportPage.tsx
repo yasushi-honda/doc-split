@@ -122,7 +122,7 @@ export function KaipokeImportPage() {
   }
 
   const step = result ? 3 : file ? 2 : 1
-  const unresolved = planned.filter(p => p.category === 'review' && p.action === 'none').map(p => p.row.name)
+  const unresolved = planned.filter(p => p.needsChoice && p.action === 'none').map(p => p.row.name)
 
   return (
     <div className="mx-auto max-w-3xl space-y-4 pb-28">
@@ -251,7 +251,7 @@ export function KaipokeImportPage() {
             <DialogTitle>取り込みますか？</DialogTitle>
             <DialogDescription>
               {adds}件を追加し、{updates}件を更新します。
-              {counts.review > 0 && `確認が必要なまま取り込まない人が${unresolved.length}人います。`}
+              {unresolved.length > 0 && `確認が必要なまま取り込まない人が${unresolved.length}人います。`}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

@@ -191,3 +191,27 @@ describe('planKaipokeImport レビュー指摘', () => {
     expect(p?.write.aliases).toBeUndefined()
   })
 })
+
+describe('planKaipokeImport 2回目のレビュー指摘', () => {
+  const sawa = customer('c1', '沢村恵', 'サワムラメグミ')
+
+  it('同名が複数登録されていれば、読みが片方だけ一致しても要確認', () => {
+    const [p] = plan([row('沢村恵', 'サワムラメグミ')], [sawa, customer('c2', '沢村恵', 'ベツ')])
+    expect(p).toMatchObject({ category: 'review', action: 'none' })
+  })
+
+  it('名前と読みが別の人を指すときは、両方を候補にする', () => {
+    const [p] = plan([row('沢村恵', 'ヨシダ')], [sawa, customer('c2', '吉田恵', 'ヨシダ')])
+    expect(p?.candidates.map(c => c.id)).toEqual(['c1', 'c2'])
+  })
+
+  it('確認済みの行でも、読めないカナは書かない', () => {
+    const [p] = plan([row('\uE000村', '\uFFFD')], [customer('c1', '吉村', '', { kaipokeNames: ['\uE000村'] })])
+    expect(p?.write.furigana).toBeUndefined()
+  })
+
+  it('直して重なりがなくなった行は、以前の選択を引きずらずチェックに従う', () => {
+    const [p] = plan([row('新規', 'シンキ')], [], [[2, { name: '新規二', choice: { type: 'new' }, selected: false }]])
+    expect(p?.action).toBe('none')
+  })
+})

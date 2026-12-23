@@ -120,13 +120,9 @@ function classify(
     return { category: 'unchanged', candidates: known, target: known[0] }
   }
 
-  let matches = index.byName.get(key) ?? []
-  if (matches.length > 1 && reading) {
-    // フリガナがない登録は、別の方とは言い切れないので残す
-    const narrowed = matches.filter(c => !conflicts(c))
-    if (narrowed.length === 1) matches = narrowed
-  }
-  const byMatch = matches.length > 0 ? matches : (reading ? index.byReading.get(reading) ?? [] : [])
+  const matches = index.byName.get(key) ?? []
+  const sameReading = reading ? index.byReading.get(reading) ?? [] : []
+  const byMatch = matches.length === 0 || matches.every(conflicts) ? [...matches, ...sameReading] : matches
   // 前回確認した方は、読みが変わっていても候補から落とさない
   const candidates = [...new Set([...byMatch, ...known])]
 
@@ -134,11 +130,11 @@ function classify(
   if (known.length > 0) return review('前回確認した方とフリガナなどが違います', candidates)
   if (!STATES.has(row.state)) return review('利用者状態が読み取れません', candidates)
   if (sameNameInCsv) return review('ファイルの中に同じ名前の行が複数あります', candidates)
-  if (matches.length > 1) return review('同じ名前の方が複数登録されています', matches)
+  if (matches.length > 1) return review('同じ名前の方が複数登録されています', candidates)
 
   const target = matches[0]
   if (target) {
-    if (conflicts(target)) return review('登録済みの方とフリガナが違います', matches)
+    if (conflicts(target)) return review('登録済みの方とフリガナが違います', candidates)
     if (!reading || !furiganaKey(target.furigana)) return review('フリガナがないため同じ方か確認できません', matches)
     const notation = deriveNotation(row.name, target.name)
     if (notation && target.officialName && stripSpaces(notation) !== stripSpaces(target.officialName)) {
@@ -156,9 +152,9 @@ function updateWrite(row: KaipokeRow, target: CustomerMaster, decision: RowDecis
   const official = decision.officialName !== undefined
     ? cleanOfficialName(decision.officialName) || undefined
     : deriveNotation(row.name, target.name)
-  if (official && official !== target.officialName) write.officialName = official
+  if (official && !isUnreadable(official) && official !== target.officialName) write.officialName = official
   const kana = normalizeName(decision.kana ?? row.kana)
-  if (kana && kana !== target.furigana && (decision.kana !== undefined || !target.furigana)) write.furigana = kana
+  if (kana && !isUnreadable(kana) && kana !== target.furigana && (decision.kana !== undefined || !target.furigana)) write.furigana = kana
   if (nameKey(row.name) === nameKey(target.name)) {
     const existing = Array.isArray(target.aliases) ? target.aliases : []
     const merged = mergeOriginalNotationAlias({
@@ -199,7 +195,7 @@ function addWrite(row: KaipokeRow, decision: RowDecision): CustomerWrite {
   const name = normalizeName(typed)
   const write: CustomerWrite = { name, furigana: normalizeName(decision.kana ?? row.kana) }
   const official = cleanOfficialName(decision.officialName) || deriveNotation(typed, name)
-  if (official && stripSpaces(official) !== stripSpaces(name)) write.officialName = official
+  if (official && !isUnreadable(official) && stripSpaces(official) !== stripSpaces(name)) write.officialName = official
   const aliases = mergeOriginalNotationAlias({ rawName: typed, normalizedName: name })
   if (aliases) write.aliases = aliases
   if (nameKey(row.name) !== nameKey(name)) write.kaipokeNames = [cleanOfficialName(row.name)]
@@ -247,7 +243,7 @@ export function planKaipokeImport(
     let action: PlannedRow['action'] = 'none'
     let target: CustomerMaster | undefined
     let write: CustomerWrite = {}
-    const choice = decision.choice
+    const choice = registered || needsChoice ? decision.choice : undefined
     // 登録済みの行は、チェックを外すか「取り込まない」を選べば何もしない
     const optedOut = registered && (decision.selected === false || choice?.type === 'skip')
     if (choice?.type === 'new' && !unreadable) {
