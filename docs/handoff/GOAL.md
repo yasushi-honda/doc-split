@@ -20,7 +20,8 @@ updated: 2026-12-22
 
 ### 進行中の tasks(各1PR。kanameoneへ反映してから次へ)
 - [x] PR1: 本番の調査(読み取り専用、#1272、2026-12-22に実行)
-- [ ] PR2: 正式表記の欄の追加と収集(反映後、先方にカイポケCSVの再取込を依頼)
+- [x] PR2: 正式表記の欄の追加と収集(#1274、2026-12-23にkanameoneへ反映。先方への再取込の依頼は、下の方針によりPR3の後)
+- [x] 追加: カイポケCSVを直接取り込む画面(2026-12-23に計画承認、#1275・#1276、kanameoneへ反映済み。`docs/adr/0035-kaipoke-direct-import.md`)
 - [ ] PR3: 画面の表示と検索
 - [ ] PR4: Drive出力と改名(kanameoneの改名は、dry-runの件数を見て承認を得てから)
 
@@ -434,6 +435,8 @@ cocoro/kanameから、書類（ケアプラン・医療・介護保険証等）�
 - [x] 【対応不要】[PLAUSIBLE、現状実害なし] useRetryDriveExportのonSuccessが`['document', docId]`クエリを無効化しておらず将来的にDrive状態を読むuseDocument(docId)呼び出しが古いキャッシュを表示しうる（frontend/src/hooks/useDriveExportErrors.ts:86。現時点でuseDocument(docId)の唯一の呼び出し元DocumentDetailModal.tsxはDrive系フィールドを読んでいないため実害なし）
 
 ## 🔄 中断点（in-flight）
+
+**2026-12-23**: PR2とカイポケ直接取込画面をkanameoneへ反映済み。部分着手のタスクはない。**次の一手**: ADR-0034のPR3(画面の表示と検索)をplan modeで計画する。**先方への案内は、PR3まで終えて画面に旧字体が出る状態にしてから**(decision-makerの指示: devで検証した完成品を反映する。先方に試してもらう手順は挟まない)。検証コマンド: `gh pr list --state open`(0件のはず) / `git log --oneline -4`。以下は以前の記録。
 
 **2026-12-22(夜)**: 相談③は修正・kanameone反映済み。⑤はPR1まで完了。**次の一手**: ADR-0034のPR2に着手(mainから新しいbranch)。部分着手のタスクはない。検証コマンド: `gh pr list --state open`(0件のはず) / `git log --oneline -3`。以下は以前の記録。
 
