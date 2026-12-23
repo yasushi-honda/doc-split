@@ -9,7 +9,6 @@ import type { DocumentGroup } from '@/hooks/useDocumentGroups';
 import type { CategoryHierarchy } from '@/lib/buildDocumentTypeCategoryGroups';
 import { normalizeName } from '@/lib/textNormalizer';
 import { formatCustomerNameForDisplay } from '@/lib/documentUtils';
-import type { OfficialNameResolver } from '@shared/customerOfficialName';
 
 /**
  * 全角/半角・大文字小文字・旧字体(外字)の差異を吸収して比較するための正規化。
@@ -23,8 +22,8 @@ export function normalizeForNameFilter(value: string): string {
 export function filterGroupsByName(
   groups: readonly DocumentGroup[],
   filterText: string,
-  /** 利用者別のみ渡す。正式表記(ADR-0034)でも絞り込めるようにする */
-  resolveOfficialName?: OfficialNameResolver
+  /** 利用者別のみ渡す。見出しに出す正式表記(ADR-0034)でも絞り込めるようにする */
+  officialNameOf?: (group: DocumentGroup) => string | undefined
 ): DocumentGroup[] {
   const normalized = normalizeForNameFilter(filterText.trim());
   if (!normalized) return [...groups];
@@ -32,7 +31,7 @@ export function filterGroupsByName(
   // 見えている文字を入力しても一致しない
   // 正式表記は変換表にない字を含むため、保存名と正式表記の両方を照合する
   return groups.filter((g) =>
-    [formatCustomerNameForDisplay(g.displayName), resolveOfficialName?.(undefined, g.displayName) ?? ''].some(
+    [formatCustomerNameForDisplay(g.displayName), officialNameOf?.(g) ?? ''].some(
       (name) => normalizeForNameFilter(name).includes(normalized)
     )
   );

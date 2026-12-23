@@ -67,6 +67,12 @@ const typeConfig: Record<MasterFieldType, { icon: typeof User; label: string; ad
   careManager: { icon: UserCheck, label: '担当ケアマネ', addLabel: '', suggestedLabel: 'OCR候補' },
 };
 
+/** IDである値は絞り込みに使わず、keywords(表示名・保存名)だけを照合する */
+function filterByKeywords(_id: string, search: string, keywords?: string[]): number {
+  const [label = '', ...rest] = keywords ?? [];
+  return masterCandidateFilter(label, search, rest);
+}
+
 // ============================================
 // メインコンポーネント
 // ============================================
@@ -117,8 +123,9 @@ export function MasterSelectField({
     return (
       <CommandItem
         key={item.id}
-        value={displayText}
-        keywords={item.officialName ? [getDisplayName(item.name, item.notes)] : undefined}
+        // 値はID(表示が同じ別人を区別する)。絞り込みは表示名と保存名のkeywordsで行う
+        value={item.id}
+        keywords={[displayText, getDisplayName(item.name, item.notes)]}
         onSelect={() => {
           onChange(item.name, item);
           setOpen(false);
@@ -163,7 +170,7 @@ export function MasterSelectField({
           </Button>
         </PopoverTrigger>
         <PopoverContent className="w-[300px] p-0" align="start">
-          <Command filter={masterCandidateFilter}>
+          <Command filter={filterByKeywords}>
             <CommandInput placeholder={`${config.label}を検索...`} />
             <CommandList className="max-h-[250px] overflow-y-auto">
               <CommandEmpty>該当なし</CommandEmpty>

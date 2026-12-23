@@ -21,7 +21,6 @@ import type { CustomerIdentityLookup } from '@/hooks/useMasters';
 import { findCustomerForGroupKey, type CustomerNameIndex } from '@/lib/contractEnded';
 import { normalizeGroupKey } from '@/lib/normalizeGroupKey';
 import { ContractEndedToggle } from './ContractEndedToggle';
-import type { OfficialNameResolver } from '@shared/customerOfficialName';
 import { getStatusConfig, formatTimestamp, formatCustomerNameForDisplay } from '@/lib/documentUtils';
 import { getDisplayFileName } from '@/utils/getDisplayFileName';
 import {
@@ -51,8 +50,6 @@ interface CustomerSubGroupProps {
    * 未指定時はボタンを出さない(ContractEndedToggleはQueryClientを要するため、渡されたときだけ描画する)
    */
   customerNameIndex?: CustomerNameIndex;
-  /** 利用者見出しの正式表記の解決(ADR-0034) */
-  resolveOfficialName?: OfficialNameResolver;
 }
 
 interface CustomerGroup {
@@ -403,7 +400,6 @@ export function CustomerSubGroup({
   onRetry,
   identityLookup,
   customerNameIndex,
-  resolveOfficialName,
 }: CustomerSubGroupProps) {
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
 
@@ -446,7 +442,10 @@ export function CustomerSubGroup({
           onRetry={onRetry}
           identityLookup={identityLookup}
           customerNameIndex={customerNameIndex}
-          officialName={resolveOfficialName?.(undefined, group.customerName)}
+          officialName={
+            customerNameIndex &&
+            findCustomerForGroupKey(normalizeGroupKey(group.customerKey), customerNameIndex)?.officialName
+          }
         />
       ))}
     </div>

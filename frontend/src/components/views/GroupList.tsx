@@ -55,7 +55,6 @@ import {
 } from '@/lib/buildDocumentTypeCategoryGroups';
 import { filterGroupsByName, filterCategoryHierarchyByName } from '@/lib/filterGroupsByName';
 import { formatTimestamp, formatCustomerNameForDisplay } from '@/lib/documentUtils';
-import { buildOfficialNameResolver } from '@shared/customerOfficialName';
 import { GroupDocumentList } from './GroupDocumentList';
 import type { DateRange } from '@/components/DateRangeFilter';
 
@@ -259,9 +258,13 @@ export function GroupList({ groupType, dateFilter, showContractEnded = false, on
     [groupType, customers]
   );
   // 事業所・書類種別・担当CMの見出しに、同名の利用者の表記が出ないよう利用者別に限る
-  const resolveOfficialName = useMemo(
-    () => (groupType === 'customer' ? buildOfficialNameResolver(customers ?? []) : undefined),
-    [groupType, customers]
+  // グループキーは全角英字・大小文字もまとめるため、キーで1人に定まるときだけ正式表記を出す
+  const officialNameOf = useMemo(
+    () =>
+      customerNameIndex
+        ? (group: DocumentGroup) => findCustomerForGroupKey(group.groupKey, customerNameIndex)?.officialName
+        : undefined,
+    [customerNameIndex]
   );
   const isFuriganaReady = needsFurigana ? !!customers : true;
   // 契約終了した利用者の非表示判定(Issue #1033、顧客別タブのみグループ単位で除外)
@@ -312,7 +315,7 @@ export function GroupList({ groupType, dateFilter, showContractEnded = false, on
     // フリーテキスト絞り込みは、書類種別フラット表示の上位100件キャップより先に適用する。
     // 先に上位100件へ切り詰めてしまうと、101件目以降にしか存在しない書類種別を検索しても
     // 常に0件になる不具合が起きるため（/code-review指摘）。
-    const nameFiltered = filterGroupsByName(groups, nameFilter, resolveOfficialName);
+    const nameFiltered = filterGroupsByName(groups, nameFilter, officialNameOf);
 
     if (isCustomerView) {
       // 契約終了した利用者のグループを除外(Issue #1033)。事業所別・書類種別は複数顧客に
@@ -331,7 +334,7 @@ export function GroupList({ groupType, dateFilter, showContractEnded = false, on
     // 事業所別・担当CM別: サーバー側の上位100件キャップを廃止したため、
     // 従来の表示順（件数降順）をクライアント側で維持する（全件表示、上限なし）
     return [...nameFiltered].sort((a, b) => b.count - a.count);
-  }, [groups, isCustomerView, isDocumentTypeView, useCategoryHierarchy, isFuriganaReady, furiganaMap, selectedKanaRow, nameFilter, contractEndedLookup, showContractEnded, resolveOfficialName]);
+  }, [groups, isCustomerView, isDocumentTypeView, useCategoryHierarchy, isFuriganaReady, furiganaMap, selectedKanaRow, nameFilter, contractEndedLookup, showContractEnded, officialNameOf]);
 
   // 統計行に「契約終了 N名を非表示中」を出すための件数(顧客別タブのみ)
   const hiddenCustomerGroupCount = useMemo(() => {
@@ -517,7 +520,7 @@ export function GroupList({ groupType, dateFilter, showContractEnded = false, on
                   dateFilter={dateFilter}
                   showContractEnded={showContractEnded}
                   customerNameIndex={customerNameIndex}
-                  officialName={resolveOfficialName?.(undefined, group.displayName)}
+                  officialName={officialNameOf?.(group)}
                   onToggle={() => toggleGroup(group.id)}
                   onDocumentSelect={onDocumentSelect}
                 />

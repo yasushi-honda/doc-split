@@ -49,6 +49,20 @@ describe('MasterSelectField の正式表記', () => {
     expect(screen.queryByText('澤村惠')).not.toBeNull()
   })
 
+  it('表示が同じ別人を、キーボードで選び分けられる', () => {
+    const onChange = vi.fn()
+    const twins: MasterItem[] = [
+      { id: 'x', name: '別名', officialName: '同じ表示' },
+      { id: 'y', name: '同じ表示' },
+    ]
+    render(<MasterSelectField type="customer" value="" items={twins} onChange={onChange} />)
+    fireEvent.click(trigger())
+    const input = screen.getByPlaceholderText('利用者を検索...')
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onChange).toHaveBeenCalledWith('同じ表示', twins[1])
+  })
+
   it('選んだときonChangeに渡す値は保存名(name)のまま', () => {
     const onChange = vi.fn()
     render(<MasterSelectField type="customer" value="" items={items} onChange={onChange} />)

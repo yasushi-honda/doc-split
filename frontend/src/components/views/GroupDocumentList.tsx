@@ -547,7 +547,6 @@ export function GroupDocumentList({
                 onRetry={setRetryTarget}
                 identityLookup={identityLookup}
                 customerNameIndex={customerNameIndex}
-                resolveOfficialName={resolveOfficialName}
               />
             </>
           ) : (

@@ -155,6 +155,9 @@ const MATCH_FETCH_FIELDS = [
   'processedAt',
 ] as const;
 
+/** 正式表記の読み替えで索引を読むときの分割単位(searchIndexer.tsと同じ) */
+const ALIAS_TOKEN_CHUNK = 10;
+
 function getCacheKey(query: string, limit: number, offset: number, contract: number = 1): string {
   // 契約バージョンをキーに含める: 新旧クライアントで結果が混ざらないようにする
   return `${query}:${limit}:${offset}:c${contract}`;
@@ -170,7 +173,7 @@ function getFromCache(key: string): SearchResult | null {
   return entry.result;
 }
 
-function setCache(key: string, result: SearchResult): void {
+function setCache(key: string, result: SearchResult, notAfter = Number.POSITIVE_INFINITY): void {
   // キャッシュサイズ制限（100エントリ）
   if (cache.size >= 100) {
     const oldestKey = cache.keys().next().value;
@@ -178,7 +181,8 @@ function setCache(key: string, result: SearchResult): void {
   }
   cache.set(key, {
     result,
-    expiresAt: Date.now() + CACHE_TTL_MS,
+    // 利用者の一覧を使った結果は、その一覧より長く持たない(正式表記の修正が古いまま残らないように)
+    expiresAt: Math.min(Date.now() + CACHE_TTL_MS, notAfter),
   });
 }
 
@@ -234,17 +238,21 @@ async function addAliasCandidates(
     ...new Set(aliases.flatMap((a, i) => (required.has(i) ? a.lookupTokens.map(generateTokenId) : []))),
   ];
   if (tokenIds.length === 0) return base;
-  const snapshots = await db.getAll(...tokenIds.map((id) => db.collection('search_index').doc(id)));
+  // 該当する利用者が多いとトークン数は検索語の長さで抑えられないため、分けて読み、都度捨てる(Issue #217のOOM)
   const postingsByToken = new Map<string, string[]>();
-  snapshots.forEach((snapshot, i) => {
-    if (!snapshot.exists) return;
-    const docIds: string[] = [];
-    forEachPosting(snapshot, (docId, posting) => {
-      // 利用者名に載っている語だけを対象にする
-      if (getFieldsFromMask(posting.fieldsMask).includes('customer')) docIds.push(docId);
+  for (let start = 0; start < tokenIds.length; start += ALIAS_TOKEN_CHUNK) {
+    const chunk = tokenIds.slice(start, start + ALIAS_TOKEN_CHUNK);
+    const snapshots = await db.getAll(...chunk.map((id) => db.collection('search_index').doc(id)));
+    snapshots.forEach((snapshot, i) => {
+      if (!snapshot.exists) return;
+      const docIds: string[] = [];
+      forEachPosting(snapshot, (docId, posting) => {
+        // 利用者名に載っている語だけを対象にする
+        if (getFieldsFromMask(posting.fieldsMask).includes('customer')) docIds.push(docId);
+      });
+      postingsByToken.set(chunk[i]!, docIds);
     });
-    postingsByToken.set(tokenIds[i]!, docIds);
-  });
+  }
 
   // docId → 読み替えで満たせる語と、当たったトークン
   const hits = new Map<string, { words: Set<number>; tokenIds: Set<string> }>();
@@ -270,6 +278,7 @@ async function addAliasCandidates(
     );
     if (!satisfied) continue;
     added.push({
+      aliasOnly: true,
       docId,
       score: original?.score ?? 0,
       coverage: new Set([...(original?.matchedTokenIds ?? []), ...hit.tokenIds]).size,
@@ -390,6 +399,8 @@ function computeResultSetId(orderedDocIds: string[]): string {
 
 /** 候補1件分(score は従来どおりの重み付き得点、coverage は当たったトークンの種類数) */
 export interface MatchCandidate {
+  /** 正式表記の読み替えだけで増えた候補。照合の上限で元の候補を押し出さないよう後に回す */
+  aliasOnly?: boolean;
   docId: string;
   score: number;
   coverage: number;
@@ -412,7 +423,7 @@ export async function scanForExactMatches(
   aliases: ReadonlyArray<QueryWordAlias> = []
 ): Promise<{ matches: SortableSearchDoc[]; scanComplete: boolean }> {
   const ordered = [...candidates].sort(
-    (a, b) => b.coverage - a.coverage || b.score - a.score || (a.docId < b.docId ? -1 : a.docId > b.docId ? 1 : 0)
+    (a, b) => Number(a.aliasOnly ?? false) - Number(b.aliasOnly ?? false) || b.coverage - a.coverage || b.score - a.score || (a.docId < b.docId ? -1 : a.docId > b.docId ? 1 : 0)
   );
   const targets = ordered.slice(0, maxScan);
   const matches: SortableSearchDoc[] = [];
@@ -614,12 +625,14 @@ export const searchDocuments = onCall<SearchRequest>(
     // 正式表記の読み替え(ADR-0034、contract=2のみ)。読めないときは読み替え無しで続け、結果はキャッシュしない
     let aliases: QueryWordAlias[] = [];
     let aliasLoadFailed = false;
+    let mastersExpiresAt: number | undefined;
     if (useExactMatch) {
       let masters: OfficialNameSource[] = [];
       try {
         const loaded = await loadOfficialNameMasters(request.data.noCache === true);
         masters = loaded.masters;
         aliasLoadFailed = loaded.stale;
+        mastersExpiresAt = loaded.expiresAt;
       } catch (error) {
         aliasLoadFailed = true;
         console.error('[searchDocuments] official name load failed', { queryLength: query.length, error: String(error) });
@@ -627,7 +640,7 @@ export const searchDocuments = onCall<SearchRequest>(
       aliases = buildQueryAliases(queryWords.map((w) => w.matchText), masters);
     }
     const remember = (result: SearchResult): void => {
-      if (!aliasLoadFailed) setCache(cacheKey, result);
+      if (!aliasLoadFailed) setCache(cacheKey, result, mastersExpiresAt);
     };
     const groupIndexByWord: number[] = [];
     wordsWithTokens.forEach((w, groupIndex) => {

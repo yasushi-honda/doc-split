@@ -105,6 +105,16 @@ describe('GroupList の利用者の正式表記(ADR-0034)', () => {
     expect(screen.getByText('別表記太郎')).toBeDefined()
   })
 
+  it('大小文字だけ違う2人が1つのグループになる場合は置き換えない', () => {
+    mockCustomers.data = [
+      { id: 'a', name: 'ABC', officialName: '別表記太郎' },
+      { id: 'b', name: 'abc' },
+    ]
+    mockGroups('customer', [group('abc', 'ABC', 'customer')])
+    render(<GroupList groupType="customer" />)
+    expect(screen.queryByText('別表記太郎')).toBeNull()
+  })
+
   it('利用者別以外の見出しは、利用者と同じ名前でも置き換えない', () => {
     mockGroups('office', [group('田中太郎', '田中太郎', 'office')])
     render(<GroupList groupType="office" />)

@@ -31,19 +31,19 @@ export function invalidateOfficialNameCache(): void {
  */
 export async function loadOfficialNameMasters(
   bypassCache: boolean
-): Promise<{ masters: OfficialNameSource[]; stale: boolean }> {
-  if (!bypassCache && cache && Date.now() <= cache.expiresAt) return { masters: cache.masters, stale: false };
+): Promise<{ masters: OfficialNameSource[]; stale: boolean; expiresAt: number }> {
+  if (!bypassCache && cache && Date.now() <= cache.expiresAt) return { ...cache, stale: false };
   let snapshot: FirebaseFirestore.QuerySnapshot;
   try {
     snapshot = await getFirestore().collection('masters/customers/items').select('name', 'officialName').get();
   } catch (error) {
     if (!cache) throw error;
     console.error('[searchDocuments] official name reload failed, using previous list', { error: String(error) });
-    return { masters: cache.masters, stale: true };
+    return { ...cache, stale: true };
   }
   const masters = snapshot.docs.map((d) => ({ id: d.id, name: d.get('name'), officialName: d.get('officialName') }));
   cache = { masters, expiresAt: Date.now() + CACHE_TTL_MS };
-  return { masters, stale: false };
+  return { ...cache, stale: false };
 }
 
 /** 検索語(normalizeForMatch済み)ごとの読み替え。戻り値の並びは matchTexts と同じ */

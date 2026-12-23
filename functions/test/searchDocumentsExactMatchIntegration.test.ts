@@ -568,4 +568,23 @@ describe('searchDocuments 完全一致優先 (contract: 2)', () => {
       expect(ids(await search('髙田', { contract: 2, noCache: true }))).to.deep.equal(['b1']);
     });
   });
+
+  describe('scanForExactMatches: 読み替えの候補', () => {
+    it('照合の上限では、元の候補を読み替えだけの候補より先に見る', async () => {
+      await seedIndexed('direct', { officeName: '澤村事業所' });
+      await seedIndexed('alias', { customerName: '沢村恵' });
+
+      const scan = await scanForExactMatches(
+        [
+          { docId: 'alias', score: 0, coverage: 5, aliasOnly: true },
+          { docId: 'direct', score: 1, coverage: 1 },
+        ],
+        ['澤村'],
+        null,
+        1
+      );
+
+      expect(scan.matches.map((m) => m.docId)).to.deep.equal(['direct']);
+    });
+  });
 });
