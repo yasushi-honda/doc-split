@@ -7,10 +7,7 @@ import {
   collection,
   doc,
   getDocsFromServer,
-  limit,
-  query,
   runTransaction,
-  where,
   writeBatch,
 } from 'firebase/firestore'
 import { db } from '@/lib/firebase'
@@ -28,8 +25,6 @@ export interface KaipokeImportResult {
   /** 確定時の読み直しで状況が変わっていたため書かなかった行 */
   changed: string[]
   failed: string[]
-  /** 同じ名前の書類があるため担当を書かなかった新規の利用者 */
-  careManagerSkipped: string[]
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a || null) === JSON.stringify(b || null)
@@ -42,13 +37,13 @@ export async function commitKaipokeImport(
   const snapshot = await getDocsFromServer(collection(db, CUSTOMERS))
   const customers = snapshot.docs.map(d => ({ ...d.data(), id: d.id }) as CustomerMaster)
   const fresh = new Map(planKaipokeImport(rows, customers, decisions).map(p => [p.row.line, p]))
-  const result: KaipokeImportResult = { added: 0, updated: 0, changed: [], failed: [], careManagerSkipped: [] }
+  const result: KaipokeImportResult = { added: 0, updated: 0, changed: [], failed: [] }
 
   for (const shown of preview) {
     if (shown.action === 'none') continue
     const label = shown.row.name
     const now = fresh.get(shown.row.line)
-    // 書く内容(同姓同名の印や担当を含む)まで同じでなければ、確認し直してもらう
+    // 書く内容(同姓同名の印を含む)まで同じでなければ、確認し直してもらう
     if (!now || now.action !== shown.action || now.target?.id !== shown.target?.id || !same(now.write, shown.write)) {
       result.changed.push(label)
       continue
@@ -67,17 +62,6 @@ export async function commitKaipokeImport(
         continue
       }
       const data = { ...now.write }
-      if (data.careManagerName) {
-        // 利用者IDで書類がないと、同じ名前の書類すべての担当が書き換わる(syncCareManager)
-        // 端末の控えではなくサーバーで確かめる(通信できなければ失敗にする)
-        const documents = await getDocsFromServer(
-          query(collection(db, 'documents'), where('customerName', '==', data.name), limit(1))
-        )
-        if (!documents.empty) {
-          delete data.careManagerName
-          result.careManagerSkipped.push(label)
-        }
-      }
       // 追加と、既存の同姓同名の印は、まとめて書く(片方だけ残らないように)
       const batch = writeBatch(db)
       batch.set(doc(collection(db, CUSTOMERS)), data)

@@ -12,7 +12,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { KaipokeRowCard } from '@/components/kaipoke/KaipokeRowCard'
-import { useCareManagers, useCustomers } from '@/hooks/useMasters'
+import { useCustomers } from '@/hooks/useMasters'
 import { useKaipokeImport, type KaipokeImportResult } from '@/hooks/useKaipokeImport'
 import { readCSVFile } from '@/lib/csvParser'
 import { parseKaipokeCsv, type KaipokeParseResult } from '@/lib/kaipokeCsv'
@@ -32,7 +32,6 @@ const searchKey = (s: string) => furiganaKey(s).toLowerCase()
 
 export function KaipokeImportPage() {
   const { data: customers, isError } = useCustomers()
-  const { data: careManagers } = useCareManagers()
   const importer = useKaipokeImport()
   const [file, setFile] = useState<Parsed | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -57,7 +56,6 @@ export function KaipokeImportPage() {
   }, [planned])
   const adds = planned.filter(p => p.action === 'add').length
   const updates = planned.filter(p => p.action === 'update').length
-  const careManagerNames = useMemo(() => (careManagers ?? []).map(c => c.name), [careManagers])
 
   const activeTab = tab ?? TABS.find(t => counts[t.key] > 0)?.key ?? 'review'
   const needle = searchKey(search)
@@ -196,7 +194,7 @@ export function KaipokeImportPage() {
             <ul className="space-y-2">
               {visible.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE).map(p => (
                 <KaipokeRowCard key={p.row.line} planned={p} decision={decisions.get(p.row.line) ?? {}}
-                  careManagerNames={careManagerNames} onChange={patch => change(p.row.line, patch)} />
+                  onChange={patch => change(p.row.line, patch)} />
               ))}
             </ul>
           )}
@@ -228,7 +226,6 @@ export function KaipokeImportPage() {
           {[
             { title: '登録の内容が変わっていたため、書かなかった人(もう一度ファイルを選んで確認してください)', names: result.changed },
             { title: '書き込みに失敗した人(もう一度ファイルを選んでください)', names: result.failed },
-            { title: '担当ケアマネを編集画面で設定してください(同じ名前の書類があるため)', names: result.careManagerSkipped },
             { title: '確認が必要なまま、取り込んでいない人', names: left },
           ].filter(s => s.names.length > 0).map(s => (
             <div key={s.title} className="rounded-md border p-3">

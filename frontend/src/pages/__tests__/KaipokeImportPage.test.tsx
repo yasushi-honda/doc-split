@@ -9,7 +9,6 @@ const customers = [
 ]
 vi.mock('@/hooks/useMasters', () => ({
   useCustomers: () => ({ data: customers, isError: false }),
-  useCareManagers: () => ({ data: [{ id: 'm1', name: '担当甲' }] }),
 }))
 vi.mock('@/hooks/useKaipokeImport', () => ({ useKaipokeImport: () => ({ mutateAsync: mockMutate, isPending: false }) }))
 
@@ -43,7 +42,7 @@ async function confirmImport() {
 
 beforeEach(() => {
   mockMutate.mockReset()
-  mockMutate.mockResolvedValue({ added: 1, updated: 0, changed: [], failed: [], careManagerSkipped: [] })
+  mockMutate.mockResolvedValue({ added: 1, updated: 0, changed: [], failed: [] })
 })
 
 describe('KaipokeImportPage', () => {

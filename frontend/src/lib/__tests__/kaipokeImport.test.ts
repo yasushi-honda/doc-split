@@ -125,16 +125,10 @@ describe('planKaipokeImport 選択と手直し', () => {
     expect(plan(rows, after).map(p => p.action)).toEqual(['none', 'none'])
   })
 
-  it('更新の行でも別の方として追加でき、同名の印が付き、担当は指定できない', () => {
+  it('更新の行でも別の方として追加でき、同名の印が付く', () => {
     const [p] = plan([row('沢村恵', 'サワムラメグミ')], [customer('c1', '沢村恵', 'サワムラメグミ')],
-      [[2, { choice: { type: 'new' }, careManagerName: '担当甲' }]])
-    expect(p).toMatchObject({ action: 'add', canSetCareManager: false, write: { isDuplicate: true } })
-    expect(p?.write.careManagerName).toBeUndefined()
-  })
-
-  it('同じ名前の方がいない新規は、担当を指定できる', () => {
-    const [p] = plan([row('新規', 'シンキ')], [], [[2, { careManagerName: '担当甲' }]])
-    expect(p?.write).toMatchObject({ careManagerName: '担当甲', isDuplicate: false })
+      [[2, { choice: { type: 'new' } }]])
+    expect(p).toMatchObject({ action: 'add', write: { isDuplicate: true } })
   })
 
   it('2行が同じ登録先を選んだら、どちらも取り込まない', () => {

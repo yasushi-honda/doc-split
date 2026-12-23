@@ -18,7 +18,6 @@ export interface RowDecision {
   name?: string
   kana?: string
   officialName?: string
-  careManagerName?: string
 }
 
 export interface CustomerWrite {
@@ -27,7 +26,6 @@ export interface CustomerWrite {
   officialName?: string
   aliases?: string[]
   kaipokeNames?: string[]
-  careManagerName?: string
   isDuplicate?: boolean
 }
 
@@ -47,8 +45,6 @@ export interface PlannedRow {
   needsChoice: boolean
   /** 名前かカナが読めず、直すまで取り込めない */
   unreadable: boolean
-  /** 担当ケアマネを指定できるか(同じ名前の方がいないときだけ) */
-  canSetCareManager: boolean
 }
 
 const STATES = new Set(['利用中', '一時停止', '利用停止'])
@@ -199,7 +195,6 @@ function addWrite(row: KaipokeRow, decision: RowDecision): CustomerWrite {
   const aliases = mergeOriginalNotationAlias({ rawName: typed, normalizedName: name })
   if (aliases) write.aliases = aliases
   if (nameKey(row.name) !== nameKey(name)) write.kaipokeNames = [cleanOfficialName(row.name)]
-  if (decision.careManagerName) write.careManagerName = decision.careManagerName
   return write
 }
 
@@ -274,7 +269,7 @@ export function planKaipokeImport(
       : initial.category
     return {
       row, category, reason: now.reason ?? initial.reason, candidates, action, target, write,
-      needsChoice, unreadable, canSetCareManager: false,
+      needsChoice, unreadable,
     }
   })
 
@@ -295,13 +290,11 @@ export function planKaipokeImport(
     }
     const decision = decisions.get(p.row.line)
     const key = nameKey(p.action === 'add' ? p.write.name : decision?.name ?? p.row.name)
-    // 同姓同名の印と担当の可否は、保存されている名前だけで判定する(正式表記の一致は含めない)
+    // 同姓同名の印は、保存されている名前だけで判定する(正式表記の一致は含めない)
     const registeredSameName = savedNames.has(key)
     const addedSameName = (addCounts.get(key) ?? 0) > (p.action === 'add' ? 1 : 0)
-    const canSetCareManager = !p.target && !registeredSameName && !addedSameName
-    if (p.action !== 'add') return { ...p, canSetCareManager }
+    if (p.action !== 'add') return p
     const write: CustomerWrite = { ...p.write, isDuplicate: registeredSameName || addedSameName }
-    if (!canSetCareManager) delete write.careManagerName
-    return { ...p, write, canSetCareManager }
+    return { ...p, write }
   })
 }

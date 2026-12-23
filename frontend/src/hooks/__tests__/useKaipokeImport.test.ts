@@ -4,7 +4,6 @@ import type { KaipokeRow } from '@/lib/kaipokeCsv'
 import { planKaipokeImport, type RowDecision } from '@/lib/kaipokeImportPlan'
 
 const mockFromServer = vi.fn()
-const mockDocuments = vi.fn()
 const mockSetDoc = vi.fn()
 const mockUpdateDoc = vi.fn()
 const mockCommit = vi.fn()
@@ -14,11 +13,7 @@ const mockTxUpdate = vi.fn()
 vi.mock('firebase/firestore', () => ({
   collection: () => ({}),
   doc: () => ({}),
-  query: () => ({ documents: true }),
-  where: () => ({}),
-  limit: () => ({}),
-  // 1回目の呼び出しは利用者一覧、担当を書くときは書類の確認
-  getDocsFromServer: (ref: { documents?: boolean }) => (ref.documents ? mockDocuments() : mockFromServer()),
+  getDocsFromServer: (...a: unknown[]) => mockFromServer(...a),
   writeBatch: () => ({
     set: (...a: unknown[]) => mockSetDoc(...a),
     update: (...a: unknown[]) => mockUpdateDoc(...a),
@@ -44,7 +39,6 @@ beforeEach(() => {
   vi.clearAllMocks()
   server([sawa])
   mockTxGet.mockResolvedValue({ data: () => sawa })
-  mockDocuments.mockResolvedValue({ empty: true })
   mockCommit.mockResolvedValue(undefined)
 })
 
@@ -74,13 +68,6 @@ describe('commitKaipokeImport', () => {
     const result = await commit([row('澤村惠', 'サワムラメグミ')], [sawa])
     expect(mockTxUpdate).not.toHaveBeenCalled()
     expect(result.changed).toEqual(['澤村惠'])
-  })
-
-  it('同じ名前の書類がある新規は、担当を書かずに知らせる', async () => {
-    mockDocuments.mockResolvedValue({ empty: false })
-    const result = await commit([row('新規花子', 'シンキハナコ')], [sawa], [[2, { careManagerName: '担当甲' }]])
-    expect(mockSetDoc.mock.calls[0]?.[1]).not.toHaveProperty('careManagerName')
-    expect(result.careManagerSkipped).toEqual(['新規花子'])
   })
 
   it('同名の人を追加すると、既存の人にも同姓同名の印を付ける', async () => {

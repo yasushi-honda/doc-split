@@ -13,7 +13,6 @@ import type { CustomerMaster } from '@shared/types'
 interface Props {
   planned: PlannedRow
   decision: RowDecision
-  careManagerNames: string[]
   onChange: (patch: RowDecision) => void
 }
 
@@ -23,7 +22,6 @@ function describe(p: PlannedRow): string[] {
     return [
       `新しい利用者「${write.name}」を追加します`,
       ...(write.officialName ? [`正式表記は「${write.officialName}」にします`] : []),
-      ...(write.careManagerName ? [`担当ケアマネは「${write.careManagerName}」にします`] : []),
     ]
   }
   if (action === 'update') {
@@ -47,7 +45,7 @@ const candidateLabel = (c: CustomerMaster): string => {
   return `登録済み「${c.name}」${extra ? `(${extra})` : ''}と同じ方`
 }
 
-export function KaipokeRowCard({ planned: p, decision, careManagerNames, onChange }: Props) {
+export function KaipokeRowCard({ planned: p, decision, onChange }: Props) {
   const [editing, setEditing] = useState(false)
   const { row } = p
   const registered = p.category === 'update' || p.category === 'unchanged'
@@ -56,26 +54,6 @@ export function KaipokeRowCard({ planned: p, decision, careManagerNames, onChang
   const label = visibleName(row.name)
   const showCheckbox = !p.needsChoice && (p.category !== 'unchanged' || Object.keys(p.write).length > 0)
   const choice = decision.choice?.type === 'same' ? decision.choice.id : (decision.choice?.type ?? 'skip')
-  const adding = !p.target && (p.action === 'add' || (!p.needsChoice && !registered))
-
-  const careManagerField = adding && (
-    <label className="block text-sm">
-      担当ケアマネ
-      <select
-        className="mt-1 block w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm disabled:opacity-50"
-        value={p.canSetCareManager ? (decision.careManagerName ?? '') : ''}
-        disabled={!p.canSetCareManager}
-        onChange={e => onChange({ careManagerName: e.target.value || undefined })}
-      >
-        <option value="">指定しない</option>
-        {careManagerNames.map(n => <option key={n} value={n}>{n}</option>)}
-      </select>
-      {!p.canSetCareManager && (
-        <span className="text-xs text-gray-500">同じ名前の方がいるため、取り込んだ後に編集画面で設定してください</span>
-      )}
-    </label>
-  )
-
   return (
     <li className="rounded-md border p-3" aria-label={label}>
       <div className="flex items-start gap-3">
@@ -136,7 +114,6 @@ export function KaipokeRowCard({ planned: p, decision, careManagerNames, onChang
                   </label>
                 ))}
               </fieldset>
-              {choice === 'new' && careManagerField}
             </>
           )}
 
@@ -157,7 +134,6 @@ export function KaipokeRowCard({ planned: p, decision, careManagerNames, onChang
                 フリガナ
                 <Input value={kana} onChange={e => onChange({ kana: e.target.value })} />
               </label>
-              {careManagerField}
               {registered && (
                 <label className="flex items-center gap-2 text-sm sm:col-span-2">
                   <Checkbox
