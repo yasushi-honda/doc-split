@@ -2,7 +2,7 @@
  * カイポケから出力した利用者CSVをそのまま取り込む画面(ADR-0035)
  * ①ファイルを選ぶ → ②内容を確認する → ③結果
  */
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { AlertCircle, ArrowLeft, CheckCircle2, Search, Upload } from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -42,6 +42,9 @@ export function KaipokeImportPage() {
   const [page, setPage] = useState(0)
   const [confirming, setConfirming] = useState(false)
   const [result, setResult] = useState<KaipokeImportResult | null>(null)
+  // 確定した時点で取り込まずに残した人(確定後の読み直しで分け直すと変わるため控える)
+  const [left, setLeft] = useState<string[]>([])
+  const reading = useRef(0)
 
   const planned = useMemo(
     () => (file && customers ? planKaipokeImport(file.rows, customers, decisions) : []),
@@ -93,8 +96,11 @@ export function KaipokeImportPage() {
     event.target.value = ''
     if (!selected) return
     reset()
+    const order = ++reading.current
     try {
       const parsed = parseKaipokeCsv(await readCSVFile(selected))
+      // 後から選んだファイルがあれば、古い読み込みは捨てる
+      if (order !== reading.current) return
       if (parsed.ok) setFile(parsed)
       else setError(parsed.error)
     } catch (err) {
@@ -106,6 +112,7 @@ export function KaipokeImportPage() {
   const handleImport = async () => {
     if (!file) return
     setConfirming(false)
+    setLeft(unresolved)
     try {
       setResult(await importer.mutateAsync({ rows: file.rows, decisions, preview: planned }))
     } catch (err) {
@@ -115,7 +122,7 @@ export function KaipokeImportPage() {
   }
 
   const step = result ? 3 : file ? 2 : 1
-  const left = planned.filter(p => p.category === 'review' && p.action === 'none')
+  const unresolved = planned.filter(p => p.category === 'review' && p.action === 'none').map(p => p.row.name)
 
   return (
     <div className="mx-auto max-w-3xl space-y-4 pb-28">
@@ -222,7 +229,7 @@ export function KaipokeImportPage() {
             { title: '登録の内容が変わっていたため、書かなかった人(もう一度ファイルを選んで確認してください)', names: result.changed },
             { title: '書き込みに失敗した人(もう一度ファイルを選んでください)', names: result.failed },
             { title: '担当ケアマネを編集画面で設定してください(同じ名前の書類があるため)', names: result.careManagerSkipped },
-            { title: '確認が必要なまま、取り込んでいない人', names: left.map(p => p.row.name) },
+            { title: '確認が必要なまま、取り込んでいない人', names: left },
           ].filter(s => s.names.length > 0).map(s => (
             <div key={s.title} className="rounded-md border p-3">
               <p className="text-sm font-medium">{s.title}: {s.names.length}人</p>
@@ -244,7 +251,7 @@ export function KaipokeImportPage() {
             <DialogTitle>取り込みますか？</DialogTitle>
             <DialogDescription>
               {adds}件を追加し、{updates}件を更新します。
-              {counts.review > 0 && `確認が必要なまま取り込まない人が${left.length}人います。`}
+              {counts.review > 0 && `確認が必要なまま取り込まない人が${unresolved.length}人います。`}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

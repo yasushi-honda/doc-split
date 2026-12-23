@@ -7,19 +7,23 @@ const mockFromServer = vi.fn()
 const mockDocuments = vi.fn()
 const mockSetDoc = vi.fn()
 const mockUpdateDoc = vi.fn()
+const mockCommit = vi.fn()
 const mockTxGet = vi.fn()
 const mockTxUpdate = vi.fn()
 
 vi.mock('firebase/firestore', () => ({
   collection: () => ({}),
   doc: () => ({}),
-  query: () => ({}),
+  query: () => ({ documents: true }),
   where: () => ({}),
   limit: () => ({}),
-  getDocs: (...a: unknown[]) => mockDocuments(...a),
-  getDocsFromServer: (...a: unknown[]) => mockFromServer(...a),
-  setDoc: (...a: unknown[]) => mockSetDoc(...a),
-  updateDoc: (...a: unknown[]) => mockUpdateDoc(...a),
+  // 1回目の呼び出しは利用者一覧、担当を書くときは書類の確認
+  getDocsFromServer: (ref: { documents?: boolean }) => (ref.documents ? mockDocuments() : mockFromServer()),
+  writeBatch: () => ({
+    set: (...a: unknown[]) => mockSetDoc(...a),
+    update: (...a: unknown[]) => mockUpdateDoc(...a),
+    commit: () => mockCommit(),
+  }),
   runTransaction: (_db: unknown, run: (tx: unknown) => Promise<unknown>) => run({ get: mockTxGet, update: mockTxUpdate }),
 }))
 vi.mock('@/lib/firebase', () => ({ db: {} }))
@@ -41,6 +45,7 @@ beforeEach(() => {
   server([sawa])
   mockTxGet.mockResolvedValue({ data: () => sawa })
   mockDocuments.mockResolvedValue({ empty: true })
+  mockCommit.mockResolvedValue(undefined)
 })
 
 describe('commitKaipokeImport', () => {
@@ -85,7 +90,7 @@ describe('commitKaipokeImport', () => {
   })
 
   it('1件が失敗しても残りを続ける', async () => {
-    mockSetDoc.mockRejectedValueOnce(new Error('boom'))
+    mockCommit.mockRejectedValueOnce(new Error('boom'))
     const rows = [row('新規一', 'シンキイチ', 2), row('新規二', 'シンキニ', 3)]
     const result = await commit(rows, [sawa])
     expect(result).toMatchObject({ added: 1, failed: ['新規一'] })

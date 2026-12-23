@@ -6,14 +6,12 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   collection,
   doc,
-  getDocs,
   getDocsFromServer,
   limit,
   query,
   runTransaction,
-  setDoc,
-  updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore'
 import { db } from '@/lib/firebase'
 import type { CustomerMaster } from '@shared/types'
@@ -50,7 +48,8 @@ export async function commitKaipokeImport(
     if (shown.action === 'none') continue
     const label = shown.row.name
     const now = fresh.get(shown.row.line)
-    if (!now || now.action !== shown.action || now.target?.id !== shown.target?.id) {
+    // 書く内容(同姓同名の印や担当を含む)まで同じでなければ、確認し直してもらう
+    if (!now || now.action !== shown.action || now.target?.id !== shown.target?.id || !same(now.write, shown.write)) {
       result.changed.push(label)
       continue
     }
@@ -70,22 +69,25 @@ export async function commitKaipokeImport(
       const data = { ...now.write }
       if (data.careManagerName) {
         // 利用者IDで書類がないと、同じ名前の書類すべての担当が書き換わる(syncCareManager)
-        const documents = await getDocs(query(collection(db, 'documents'), where('customerName', '==', data.name), limit(1)))
+        // 端末の控えではなくサーバーで確かめる(通信できなければ失敗にする)
+        const documents = await getDocsFromServer(
+          query(collection(db, 'documents'), where('customerName', '==', data.name), limit(1))
+        )
         if (!documents.empty) {
           delete data.careManagerName
           result.careManagerSkipped.push(label)
         }
       }
-      await setDoc(doc(collection(db, CUSTOMERS)), data)
+      // 追加と、既存の同姓同名の印は、まとめて書く(片方だけ残らないように)
+      const batch = writeBatch(db)
+      batch.set(doc(collection(db, CUSTOMERS)), data)
+      const flagged = data.isDuplicate
+        ? customers.filter(c => !c.isDuplicate && nameKey(c.name) === nameKey(data.name))
+        : []
+      for (const c of flagged) batch.update(doc(db, CUSTOMERS, c.id), { isDuplicate: true })
+      await batch.commit()
+      for (const c of flagged) c.isDuplicate = true
       result.added++
-      if (data.isDuplicate) {
-        for (const c of customers) {
-          if (!c.isDuplicate && nameKey(c.name) === nameKey(data.name)) {
-            await updateDoc(doc(db, CUSTOMERS, c.id), { isDuplicate: true })
-            c.isDuplicate = true
-          }
-        }
-      }
     } catch (err) {
       console.error(`[commitKaipokeImport] ${shown.row.line}行目の書込みに失敗しました`, err)
       result.failed.push(label)

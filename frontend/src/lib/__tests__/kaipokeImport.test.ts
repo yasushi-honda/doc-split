@@ -146,3 +146,48 @@ describe('planKaipokeImport 選択と手直し', () => {
     expect(result.map(p => p.action)).toEqual(['none', 'none'])
   })
 })
+
+describe('planKaipokeImport レビュー指摘', () => {
+  const sawa = customer('c1', '沢村恵', 'サワムラメグミ')
+
+  it('前回確認した方は、読みが変わっても追加にせず要確認', () => {
+    const [p] = plan([row('\uE000村', 'キュウ')], [customer('c1', '吉村', 'シン', { kaipokeNames: ['\uE000村'] })])
+    expect(p).toMatchObject({ action: 'none', category: 'review' })
+    const [q] = plan([row('旧名', 'キュウ')], [customer('c1', '新名', 'シン', { kaipokeNames: ['旧名'] })])
+    expect(q).toMatchObject({ action: 'none', category: 'review' })
+  })
+
+  it('同名でフリガナがない登録がいれば、絞り込まない', () => {
+    const [p] = plan([row('沢村恵', 'サワムラメグミ')], [sawa, customer('c2', '沢村恵', '')])
+    expect(p).toMatchObject({ category: 'review', action: 'none' })
+  })
+
+  it('直して名前が空になった行は追加しない', () => {
+    const [p] = plan([row('新規', 'シンキ')], [], [[2, { name: '　' }]])
+    expect(p?.action).toBe('none')
+  })
+
+  it('直した結果、ファイル内の別の行と同じ名前になれば、どちらも確認を求める', () => {
+    const result = plan([row('甲一郎', 'コウ', '利用中', 2), row('乙一郎', 'オツ', '利用中', 3)], [], [[3, { name: '甲一郎' }]])
+    expect(result.map(p => [p.action, p.needsChoice])).toEqual([['none', true], ['none', true]])
+  })
+
+  it('正式表記が一致するだけの別の名前には、同姓同名の印を付けない', () => {
+    const [p] = plan(
+      [row('澤村惠', 'ベツ')],
+      [customer('c1', '沢村恵', 'サワムラメグミ', { officialName: '澤村別' })],
+      [[2, { name: '澤村別', choice: { type: 'new' } }]]
+    )
+    expect(p?.write.isDuplicate).toBe(false)
+  })
+
+  it('別の方として追加した行も、チェックを外せば取り込まない', () => {
+    const [p] = plan([row('沢村恵', 'サワムラメグミ')], [sawa], [[2, { choice: { type: 'new' }, selected: false }]])
+    expect(p?.action).toBe('none')
+  })
+
+  it('空白の違いだけの別表記は増やさない', () => {
+    const [p] = plan([row('澤村　惠', 'サワムラメグミ')], [{ ...sawa, aliases: ['澤村惠'], officialName: '澤村惠' }])
+    expect(p?.write.aliases).toBeUndefined()
+  })
+})

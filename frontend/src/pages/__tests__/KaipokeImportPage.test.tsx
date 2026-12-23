@@ -51,7 +51,7 @@ describe('KaipokeImportPage', () => {
     await upload()
     const card = screen.getByRole('listitem', { name: '□村　次郎' })
     expect((within(card).getByRole('radio', { name: /登録済み「吉村次郎」?/ }) as HTMLInputElement).disabled).toBe(true)
-    fireEvent.change(within(card).getByRole('textbox'), { target: { value: '吉邨次郎' } })
+    fireEvent.change(within(card).getByRole('textbox', { name: '正しい名前を入力' }), { target: { value: '吉邨次郎' } })
     const radio = within(card).getByRole('radio', { name: /担当: 担当甲/ }) as HTMLInputElement
     expect(radio.disabled).toBe(false)
     fireEvent.click(radio)

@@ -22,7 +22,7 @@ export type KaipokeParseResult =
 
 export function isKaipokeHeader(headers: string[]): boolean {
   const names = headers.map(h => h.trim())
-  return names.includes(COLUMNS.name) && names.includes(COLUMNS.kana)
+  return Object.values(COLUMNS).every(c => names.includes(c))
 }
 
 export function parseKaipokeCsv(content: string): KaipokeParseResult {

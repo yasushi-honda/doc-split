@@ -122,12 +122,16 @@ function classify(
 
   let matches = index.byName.get(key) ?? []
   if (matches.length > 1 && reading) {
-    const narrowed = matches.filter(c => furiganaKey(c.furigana) === reading)
+    // フリガナがない登録は、別の方とは言い切れないので残す
+    const narrowed = matches.filter(c => !conflicts(c))
     if (narrowed.length === 1) matches = narrowed
   }
-  const candidates = matches.length > 0 ? matches : (reading ? index.byReading.get(reading) ?? [] : [])
+  const byMatch = matches.length > 0 ? matches : (reading ? index.byReading.get(reading) ?? [] : [])
+  // 前回確認した方は、読みが変わっていても候補から落とさない
+  const candidates = [...new Set([...byMatch, ...known])]
 
   if (isUnreadable(row.name, row.kana)) return review('文字が正しく読めません', candidates)
+  if (known.length > 0) return review('前回確認した方とフリガナなどが違います', candidates)
   if (!STATES.has(row.state)) return review('利用者状態が読み取れません', candidates)
   if (sameNameInCsv) return review('ファイルの中に同じ名前の行が複数あります', candidates)
   if (matches.length > 1) return review('同じ名前の方が複数登録されています', matches)
@@ -162,7 +166,11 @@ function updateWrite(row: KaipokeRow, target: CustomerMaster, decision: RowDecis
       normalizedName: target.name,
       existingAliases: existing,
     })
-    if (merged && merged.length > existing.length) write.aliases = merged
+    // 空白の違いだけの別表記は増やさない
+    const added = merged?.[merged.length - 1]
+    if (merged && merged.length > existing.length && !existing.some(a => stripSpaces(a) === stripSpaces(added!))) {
+      write.aliases = merged
+    }
   }
   return write
 }
@@ -208,6 +216,13 @@ export function planKaipokeImport(
   const csvNames = new Map<string, number>()
   for (const row of rows) csvNames.set(nameKey(row.name), (csvNames.get(nameKey(row.name)) ?? 0) + 1)
 
+  // 直した後の名前で数える(直した結果、ファイル内の別の行と同じ名前になる場合)
+  const editedNames = new Map<string, number>()
+  for (const row of rows) {
+    const key = nameKey(decisions.get(row.line)?.name ?? row.name)
+    editedNames.set(key, (editedNames.get(key) ?? 0) + 1)
+  }
+
   const planned: PlannedRow[] = rows.map(row => {
     const decision = decisions.get(row.line) ?? {}
     const sameNameInCsv = (csvNames.get(nameKey(row.name)) ?? 0) > 1
@@ -215,12 +230,17 @@ export function planKaipokeImport(
     const registered = initial.category === 'update' || initial.category === 'unchanged'
 
     // 新しい利用者の名前・カナを直した場合は、直した値で分け直す
-    const edited = !registered && (decision.name !== undefined || decision.kana !== undefined)
-    const now = edited
-      ? classify({ ...row, name: decision.name ?? row.name, kana: decision.kana ?? row.kana }, index, false)
-      : initial
+    const effectiveName = decision.name ?? row.name
+    const now = registered
+      ? initial
+      : classify(
+          { ...row, name: effectiveName, kana: decision.kana ?? row.kana },
+          index,
+          (editedNames.get(nameKey(effectiveName)) ?? 0) > 1
+        )
     const candidates = [...new Set([...initial.candidates, ...now.candidates])]
-    const unreadable = !registered && isUnreadable(decision.name ?? row.name, decision.kana ?? row.kana)
+    const unreadable = !registered
+      && (nameKey(effectiveName) === '' || isUnreadable(effectiveName, decision.kana ?? row.kana))
     const needsChoice = !registered
       && (initial.category === 'review' || now.category === 'review' || now.category === 'update' || now.category === 'unchanged')
 
@@ -228,13 +248,15 @@ export function planKaipokeImport(
     let target: CustomerMaster | undefined
     let write: CustomerWrite = {}
     const choice = decision.choice
+    // 登録済みの行は、チェックを外すか「取り込まない」を選べば何もしない
+    const optedOut = registered && (decision.selected === false || choice?.type === 'skip')
     if (choice?.type === 'new' && !unreadable) {
       action = 'add'
       write = addWrite(row, decision)
     } else if (registered) {
       target = initial.target!
       write = updateWrite(row, target, decision)
-      if ((decision.selected ?? true) && Object.keys(write).length > 0) action = 'update'
+      if (Object.keys(write).length > 0) action = 'update'
     } else if (needsChoice) {
       if (choice?.type === 'same' && !unreadable) {
         target = candidates.find(c => c.id === choice.id)
@@ -243,10 +265,12 @@ export function planKaipokeImport(
           if (Object.keys(write).length > 0) action = 'update'
         }
       }
-    } else if (decision.selected ?? now.category === 'new') {
+    } else if (!unreadable && (decision.selected ?? now.category === 'new')) {
       action = 'add'
       write = addWrite(row, decision)
     }
+
+    if (optedOut) action = 'none'
 
     // 書く値がない登録済みの行は「変更なし」
     const category = initial.category === 'update' && Object.keys(updateWrite(row, initial.target!, {})).length === 0
@@ -268,13 +292,15 @@ export function planKaipokeImport(
     if (p.action === 'add') addCounts.set(nameKey(p.write.name), (addCounts.get(nameKey(p.write.name)) ?? 0) + 1)
   }
 
+  const savedNames = new Set(customers.map(c => nameKey(c.name)))
   return planned.map(p => {
     if (p.action === 'update' && (targetCounts.get(p.target!.id) ?? 0) > 1) {
       return { ...p, action: 'none', reason: '同じ登録先を複数の行で選んでいます', needsChoice: true }
     }
     const decision = decisions.get(p.row.line)
     const key = nameKey(p.action === 'add' ? p.write.name : decision?.name ?? p.row.name)
-    const registeredSameName = index.byName.has(key)
+    // 同姓同名の印と担当の可否は、保存されている名前だけで判定する(正式表記の一致は含めない)
+    const registeredSameName = savedNames.has(key)
     const addedSameName = (addCounts.get(key) ?? 0) > (p.action === 'add' ? 1 : 0)
     const canSetCareManager = !p.target && !registeredSameName && !addedSameName
     if (p.action !== 'add') return { ...p, canSetCareManager }

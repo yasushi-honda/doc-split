@@ -49,7 +49,7 @@ export function KaipokeRowCard({ planned: p, decision, careManagerNames, onChang
   const name = decision.name ?? row.name
   const kana = decision.kana ?? row.kana
   const label = visibleName(row.name)
-  const showCheckbox = !p.needsChoice && p.category !== 'unchanged'
+  const showCheckbox = !p.needsChoice && (p.category !== 'unchanged' || Object.keys(p.write).length > 0)
   const choice = decision.choice?.type === 'same' ? decision.choice.id : (decision.choice?.type ?? 'skip')
   const adding = !p.target && (p.action === 'add' || (!p.needsChoice && !registered))
 
@@ -104,12 +104,10 @@ export function KaipokeRowCard({ planned: p, decision, careManagerNames, onChang
                   <Input value={name} onChange={e => onChange({ name: e.target.value })} />
                 </label>
               )}
-              {isUnreadable(row.kana) && (
-                <label className="block text-sm">
-                  正しいフリガナを入力
-                  <Input value={kana} onChange={e => onChange({ kana: e.target.value })} />
-                </label>
-              )}
+              <label className="block text-sm">
+                フリガナ
+                <Input value={kana} onChange={e => onChange({ kana: e.target.value })} />
+              </label>
               <fieldset className="space-y-1 text-sm">
                 <legend className="sr-only">{label}の取り込み方</legend>
                 {[
