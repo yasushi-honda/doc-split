@@ -9,6 +9,7 @@ import type { DocumentGroup } from '@/hooks/useDocumentGroups';
 import type { CategoryHierarchy } from '@/lib/buildDocumentTypeCategoryGroups';
 import { normalizeName } from '@/lib/textNormalizer';
 import { formatCustomerNameForDisplay } from '@/lib/documentUtils';
+import type { OfficialNameResolver } from '@shared/customerOfficialName';
 
 /**
  * 全角/半角・大文字小文字・旧字体(外字)の差異を吸収して比較するための正規化。
@@ -19,13 +20,21 @@ export function normalizeForNameFilter(value: string): string {
   return normalizeName(value).toLowerCase();
 }
 
-export function filterGroupsByName(groups: readonly DocumentGroup[], filterText: string): DocumentGroup[] {
+export function filterGroupsByName(
+  groups: readonly DocumentGroup[],
+  filterText: string,
+  /** 利用者別のみ渡す。正式表記(ADR-0034)でも絞り込めるようにする */
+  resolveOfficialName?: OfficialNameResolver
+): DocumentGroup[] {
   const normalized = normalizeForNameFilter(filterText.trim());
   if (!normalized) return [...groups];
   // 画面に出ている名前(保存値'不明顧客'は「不明利用者」)で照合する。保存値のまま比較すると、
   // 見えている文字を入力しても一致しない
+  // 正式表記は変換表にない字を含むため、保存名と正式表記の両方を照合する
   return groups.filter((g) =>
-    normalizeForNameFilter(formatCustomerNameForDisplay(g.displayName)).includes(normalized)
+    [formatCustomerNameForDisplay(g.displayName), resolveOfficialName?.(undefined, g.displayName) ?? ''].some(
+      (name) => normalizeForNameFilter(name).includes(normalized)
+    )
   );
 }
 

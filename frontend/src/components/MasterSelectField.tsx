@@ -36,7 +36,8 @@ export type MasterFieldType = 'customer' | 'office' | 'documentType' | 'careMana
 
 export interface MasterItem {
   id: string;
-  name: string;
+  name: string;     // 保存値。onChangeにはこちらを渡す
+  officialName?: string; // 利用者の正式表記(表示用、ADR-0034)
   subText?: string; // フリガナ、短縮名など
   notes?: string;   // 区別用補足情報
   score?: number;   // OCRマッチスコア（候補表示用）
@@ -45,6 +46,8 @@ export interface MasterItem {
 interface MasterSelectFieldProps {
   type: MasterFieldType;
   value: string;
+  /** 選択中のマスターID。同名が複数いるときに閉じた状態の表示を本人に合わせる */
+  selectedId?: string;
   items: MasterItem[];
   suggestedItems?: MasterItem[]; // OCR候補（優先表示）
   onChange: (value: string, item?: MasterItem) => void;
@@ -70,6 +73,7 @@ const typeConfig: Record<MasterFieldType, { icon: typeof User; label: string; ad
 export function MasterSelectField({
   type,
   value,
+  selectedId,
   items,
   suggestedItems,
   onChange,
@@ -101,13 +105,21 @@ export function MasterSelectField({
   // OCR候補以外のアイテム
   const otherItems = items.filter(item => !suggestedIds.has(item.id));
 
+  // 閉じた状態の表示: 本人を特定できるときだけ正式表記にする
+  const sameName = [...(suggestedItems ?? []), ...items].filter(item => item.name === value);
+  const selected =
+    sameName.find(item => item.id === selectedId) ??
+    (new Set(sameName.map(item => item.id)).size === 1 ? sameName[0] : undefined);
+  const valueLabel = selected?.officialName ?? value;
+
   // 候補アイテムをレンダリング
   const renderItem = (item: MasterItem, showScore?: boolean) => {
-    const displayText = getDisplayName(item.name, item.notes);
+    const displayText = getDisplayName(item.officialName ?? item.name, item.notes);
     return (
       <CommandItem
         key={item.id}
         value={displayText}
+        keywords={item.officialName ? [getDisplayName(item.name, item.notes)] : undefined}
         onSelect={() => {
           onChange(item.name, item);
           setOpen(false);
@@ -146,7 +158,7 @@ export function MasterSelectField({
             disabled={disabled}
           >
             <span className={cn("truncate", !value && "text-muted-foreground")}>
-              {(type === 'customer' ? formatCustomerNameForDisplay(value) : value) || placeholder}
+              {(type === 'customer' ? formatCustomerNameForDisplay(valueLabel) : value) || placeholder}
             </span>
             <ChevronDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
           </Button>

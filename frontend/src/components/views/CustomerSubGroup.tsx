@@ -21,6 +21,7 @@ import type { CustomerIdentityLookup } from '@/hooks/useMasters';
 import { findCustomerForGroupKey, type CustomerNameIndex } from '@/lib/contractEnded';
 import { normalizeGroupKey } from '@/lib/normalizeGroupKey';
 import { ContractEndedToggle } from './ContractEndedToggle';
+import type { OfficialNameResolver } from '@shared/customerOfficialName';
 import { getStatusConfig, formatTimestamp, formatCustomerNameForDisplay } from '@/lib/documentUtils';
 import { getDisplayFileName } from '@/utils/getDisplayFileName';
 import {
@@ -50,6 +51,8 @@ interface CustomerSubGroupProps {
    * 未指定時はボタンを出さない(ContractEndedToggleはQueryClientを要するため、渡されたときだけ描画する)
    */
   customerNameIndex?: CustomerNameIndex;
+  /** 利用者見出しの正式表記の解決(ADR-0034) */
+  resolveOfficialName?: OfficialNameResolver;
 }
 
 interface CustomerGroup {
@@ -300,6 +303,7 @@ interface CustomerGroupItemProps {
   onRetry?: (document: Document) => void;
   identityLookup?: CustomerIdentityLookup;
   customerNameIndex?: CustomerNameIndex;
+  officialName?: string;
 }
 
 function CustomerGroupItem({
@@ -311,6 +315,7 @@ function CustomerGroupItem({
   onRetry,
   identityLookup,
   customerNameIndex,
+  officialName,
 }: CustomerGroupItemProps) {
   // フォルダサブグループの展開状態 (#527)。顧客を閉じると状態ごと破棄される
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
@@ -348,7 +353,7 @@ function CustomerGroupItem({
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
             <span className="text-sm font-medium text-gray-800 truncate">
-              {formatCustomerNameForDisplay(group.customerName)}
+              {formatCustomerNameForDisplay(officialName ?? group.customerName)}
             </span>
             <Badge variant="outline" className="text-xs">
               {group.documents.length}件
@@ -398,6 +403,7 @@ export function CustomerSubGroup({
   onRetry,
   identityLookup,
   customerNameIndex,
+  resolveOfficialName,
 }: CustomerSubGroupProps) {
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
 
@@ -440,6 +446,7 @@ export function CustomerSubGroup({
           onRetry={onRetry}
           identityLookup={identityLookup}
           customerNameIndex={customerNameIndex}
+          officialName={resolveOfficialName?.(undefined, group.customerName)}
         />
       ))}
     </div>

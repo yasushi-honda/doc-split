@@ -95,11 +95,12 @@ export async function fetchCustomers(): Promise<CustomerMaster[]> {
   return mapCustomerMastersSnapshot(snapshot)
 }
 
-export function useCustomers() {
+export function useCustomers(options: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: ['masters', 'customers'],
     queryFn: fetchCustomers,
     staleTime: 5 * 60 * 1000,
+    enabled: options.enabled ?? true,
   })
 }
 

@@ -13,12 +13,15 @@ import type {
   Document,
   OcrFieldExtraction,
 } from '@shared/types'
+import type { OfficialNameResolver } from '@shared/customerOfficialName'
 
 type FieldType = 'customer' | 'office' | 'documentType'
 
 interface ExtractionInfoPopoverProps {
   fieldType: FieldType
   document: Document
+  /** 利用者欄のみ。表示を正式表記にする(ADR-0034)。現在値の判定は保存名のまま */
+  resolveOfficialName?: OfficialNameResolver
 }
 
 /** マッチタイプを日本語に変換 */
@@ -33,7 +36,11 @@ function matchTypeLabel(matchType: string | undefined): string {
 }
 
 /** フィールドごとの抽出情報を取得 */
-function getFieldInfo(fieldType: FieldType, document: Document): {
+function getFieldInfo(
+  fieldType: FieldType,
+  document: Document,
+  resolveOfficialName?: OfficialNameResolver
+): {
   fieldLabel: string
   currentValue: string
   ocrField: OcrFieldExtraction | undefined
@@ -49,14 +56,15 @@ function getFieldInfo(fieldType: FieldType, document: Document): {
   switch (fieldType) {
     case 'customer': {
       const candidates = document.customerCandidates?.map(c => ({
-        name: c.customerName,
+        name: resolveOfficialName?.(c.customerId, c.customerName) ?? c.customerName,
         score: c.score,
         matchType: c.matchType,
         isCurrent: c.customerName === document.customerName,
       }))
       return {
         fieldLabel: '利用者名',
-        currentValue: document.customerName || '未判定',
+        currentValue:
+          resolveOfficialName?.(document.customerId, document.customerName) ?? (document.customerName || '未判定'),
         ocrField: extraction?.customer,
         matchType: details?.customerMatchType ?? extraction?.customer?.matchType,
         score: scores?.customerName ?? extraction?.customer?.confidence,
@@ -130,8 +138,8 @@ function getReasonMessage(info: ReturnType<typeof getFieldInfo>): string {
   return parts.join(' ')
 }
 
-export function ExtractionInfoPopover({ fieldType, document }: ExtractionInfoPopoverProps) {
-  const info = getFieldInfo(fieldType, document)
+export function ExtractionInfoPopover({ fieldType, document, resolveOfficialName }: ExtractionInfoPopoverProps) {
+  const info = getFieldInfo(fieldType, document, resolveOfficialName)
 
   // 表示する情報がない場合はアイコンを表示しない
   const hasInfo = info.ocrField || info.matchType || info.score !== undefined ||

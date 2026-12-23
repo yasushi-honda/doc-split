@@ -15,7 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
 import { useDebouncedSearch, type SearchResultDocument } from '@/hooks/useSearch';
-import { formatCustomerNameForDisplay } from '@/lib/documentUtils';
+import { useCustomerDisplayName } from '@/hooks/useCustomerDisplayName';
 import { CONSTANTS } from '@shared/types';
 
 /**
@@ -58,6 +58,9 @@ export function SearchBar({ onResultClick }: SearchBarProps) {
     loadMore,
     reset,
   } = useDebouncedSearch(300);
+
+  // 結果があるときだけ利用者マスターを読む(正式表記の表示、ADR-0034)
+  const customerDisplayName = useCustomerDisplayName(results.length > 0);
 
   // 完全一致優先の結果についてのお知らせ(書類が表示される場合)
   const matchNotice = getMatchNotice(matchMode, scanComplete);
@@ -199,6 +202,7 @@ export function SearchBar({ onResultClick }: SearchBarProps) {
                     <SearchResultItem
                       key={doc.id}
                       document={doc}
+                      customerLabel={customerDisplayName(doc.customerId, doc.customerName)}
                       onClick={() => handleResultClick(doc)}
                     />
                   ))}
@@ -232,8 +236,10 @@ export function SearchBar({ onResultClick }: SearchBarProps) {
 /** 検索結果アイテム */
 function SearchResultItem({
   document,
+  customerLabel,
   onClick,
 }: {
+  customerLabel: string;
   document: SearchResultDocument;
   onClick: () => void;
 }) {
@@ -247,7 +253,7 @@ function SearchResultItem({
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <span className="truncate text-sm font-medium">
-              {formatCustomerNameForDisplay(document.customerName) || '不明利用者'}
+              {customerLabel || '不明利用者'}
             </span>
             <Badge variant="outline" className="text-xs shrink-0">
               {document.documentType || CONSTANTS.FILE_NAME_UNKNOWN_DOCUMENT}

@@ -39,6 +39,7 @@ import {
 import { useDocumentMasters, useCustomerMasters, useOfficeMasters } from '@/hooks/useDocuments'
 import { PdfSplitPreview } from './PdfSplitPreview'
 import { getDisplayFileName } from '@/utils/getDisplayFileName'
+import { buildOfficialNameResolver } from '@shared/customerOfficialName'
 import { applySegmentFieldEdit, buildSegmentConfirmedFlags, formatCustomerNameForDisplay, type SegmentTextField } from '@/lib/documentUtils'
 import { getCallableErrorCode, getCallableErrorMessage } from '@/lib/callFunction'
 import type { Document, SplitSuggestion, SplitSegment } from '@shared/types'
@@ -107,8 +108,10 @@ export function PdfSplitModal({
   const customerItems = useMemo(() => (customerMasters || []).map(c => ({
     id: c.id,
     name: c.name,
+    officialName: c.officialName,
     subText: c.furigana,
   })), [customerMasters])
+  const resolveOfficialName = useMemo(() => buildOfficialNameResolver(customerMasters ?? []), [customerMasters])
   const officeItems = useMemo(() => (officeMasters || []).map(o => ({
     id: o.id,
     name: o.name,
@@ -660,7 +663,9 @@ export function PdfSplitModal({
                       {segment.endPage}
                     </span>
                     <span className="text-gray-500">
-                      {formatCustomerNameForDisplay(segment.customerName)} / {segment.documentType}
+                      {formatCustomerNameForDisplay(
+                        resolveOfficialName(segment.customerId, segment.customerName) ?? segment.customerName
+                      )} / {segment.documentType}
                     </span>
                   </div>
                 ))}
@@ -689,6 +694,7 @@ export function PdfSplitModal({
                         <MasterSelectField
                           type="customer"
                           value={segment.customerName}
+                          selectedId={segment.customerId ?? undefined}
                           items={customerItems}
                           onChange={(v, item) => handleSegmentEdit(index, 'customerName', v, item)}
                         />

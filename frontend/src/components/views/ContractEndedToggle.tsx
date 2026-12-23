@@ -80,7 +80,7 @@ export function ContractEndedToggle({ customer }: ContractEndedToggleProps) {
       <AlertDialog open={open} onOpenChange={setOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{customer.name}さんを{actionLabel}</AlertDialogTitle>
+            <AlertDialogTitle>{customer.officialName ?? customer.name}さんを{actionLabel}</AlertDialogTitle>
             <AlertDialogDescription>
               {isEnded
                 ? 'この利用者の書類が、書類画面に再び表示されます(全スタッフの画面に反映されます。反映まで数分かかることがあります)。'

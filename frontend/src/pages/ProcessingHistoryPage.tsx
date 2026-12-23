@@ -42,7 +42,7 @@ import { resolveCustomerUnconfirmedReason } from '@shared/customerIdentity';
 import { DocumentDetailModal } from '@/components/DocumentDetailModal';
 import { LoadMoreIndicator } from '@/components/LoadMoreIndicator';
 import { useInfiniteScroll } from '@/hooks/useInfiniteScroll';
-import { formatCustomerNameForDisplay } from '@/lib/documentUtils';
+import { useCustomerDisplayName } from '@/hooks/useCustomerDisplayName';
 import type { Document as DocType, DocumentStatus } from '@shared/types';
 import { Loader2, RefreshCw, ChevronDown, ChevronUp, AlertCircle, Users } from 'lucide-react';
 
@@ -117,6 +117,7 @@ export function ProcessingHistoryPage() {
 
   // 同姓同名バッジ判定用(2026-07-26追加)
   const identityLookup = useCustomerIdentityLookup();
+  const customerDisplayName = useCustomerDisplayName();
 
   // データ取得
   const {
@@ -294,7 +295,7 @@ export function ProcessingHistoryPage() {
                           </TableCell>
                           <TableCell>
                             <div className="flex items-center gap-2">
-                              <span className="truncate max-w-[100px]">{formatCustomerNameForDisplay(doc.customerName)}</span>
+                              <span className="truncate max-w-[100px]">{customerDisplayName(doc.customerId, doc.customerName)}</span>
                               <UnconfirmedBadge doc={doc} identityLookup={identityLookup} />
                             </div>
                           </TableCell>

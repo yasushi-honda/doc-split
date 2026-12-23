@@ -3,7 +3,7 @@
  * PDFビューアーとメタ情報を表示
  */
 
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useMemo } from 'react'
 import { format } from 'date-fns'
 import { ref, getDownloadURL } from 'firebase/storage'
 import { Download, ExternalLink, Loader2, FileText, User, UserCheck, Building, Calendar, Tag, AlertCircle, Info, Scissors, Pencil, Save, X, BookMarked, History, ChevronUp, ChevronDown, Sparkles, RefreshCw, CheckCircle, XCircle, Trash2, Copy } from 'lucide-react'
@@ -11,6 +11,7 @@ import { toast } from 'sonner'
 import { storage } from '@/lib/firebase'
 import { callFunction, getCallableErrorMessage } from '@/lib/callFunction'
 import { formatTimestamp, formatCustomerNameForDisplay } from '@/lib/documentUtils'
+import { buildOfficialNameResolver } from '@shared/customerOfficialName'
 import { useQueryClient } from '@tanstack/react-query'
 import {
   Dialog,
@@ -564,6 +565,7 @@ export function DocumentDetailModal({ documentId, open, onOpenChange }: Document
   // useDocumentEditより前に呼ぶ: customersを渡して同姓同名の曖昧性判定に使う(ADR-0022
   // 顧客未確定ゲート再設計、2026-07-25)。
   const { data: customers } = useCustomers()
+  const resolveOfficialName = useMemo(() => buildOfficialNameResolver(customers ?? []), [customers])
   const { data: offices } = useOffices()
   const { data: documentTypes } = useDocumentTypes()
   const { data: careManagers } = useCareManagers()
@@ -594,6 +596,7 @@ export function DocumentDetailModal({ documentId, open, onOpenChange }: Document
   const customerItems = (customers || []).map(c => ({
     id: c.id,
     name: c.name,
+    officialName: c.officialName,
     subText: c.furigana,
     notes: c.notes,
   }))
@@ -617,6 +620,7 @@ export function DocumentDetailModal({ documentId, open, onOpenChange }: Document
   const suggestedCustomerItems = document?.customerCandidates?.map(c => ({
     id: c.customerId || '',
     name: c.customerName || '',
+    officialName: resolveOfficialName(c.customerId, c.customerName),
     subText: c.customerNameKana,
     notes: c.notes,
     score: c.score,
@@ -1351,6 +1355,7 @@ export function DocumentDetailModal({ documentId, open, onOpenChange }: Document
                           <MasterSelectField
                             type="customer"
                             value={editedFields.customerName || ''}
+                            selectedId={editedFields.customerId}
                             items={customerItems}
                             suggestedItems={suggestedCustomerItems.length > 0 ? suggestedCustomerItems : undefined}
                             onChange={(v, item) => {
@@ -1408,8 +1413,10 @@ export function DocumentDetailModal({ documentId, open, onOpenChange }: Document
                         </div>
                       ) : (
                         <div className="flex items-center gap-2">
-                          <span className="truncate text-sm text-gray-900">{formatCustomerNameForDisplay(document.customerName) || '未判定'}</span>
-                          <ExtractionInfoPopover fieldType="customer" document={document} />
+                          <span className="truncate text-sm text-gray-900">{formatCustomerNameForDisplay(
+                            resolveOfficialName(document.customerId, document.customerName) ?? document.customerName
+                          ) || '未判定'}</span>
+                          <ExtractionInfoPopover fieldType="customer" document={document} resolveOfficialName={resolveOfficialName} />
                           {(needsCustomerConfirmation || isSameNameCollision) && (
                             <Badge
                               variant="outline"
