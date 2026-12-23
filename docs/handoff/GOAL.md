@@ -22,7 +22,7 @@ updated: 2026-12-22
 - [x] PR1: 本番の調査(読み取り専用、#1272、2026-12-22に実行)
 - [x] PR2: 正式表記の欄の追加と収集(#1274、2026-12-23にkanameoneへ反映。先方への再取込の依頼は、下の方針によりPR3の後)
 - [x] 追加: カイポケCSVを直接取り込む画面(2026-12-23に計画承認、#1275・#1276、kanameoneへ反映済み。`docs/adr/0035-kaipoke-direct-import.md`)
-- [ ] PR3: 画面の表示と検索
+- [x] PR3: 画面の表示と検索、表示ファイル名(#1278・#1279、2026-12-23にkanameoneへ反映。既存ファイル名の再生成は先方の取込後)
 - [ ] PR4: Drive出力と改名(kanameoneの改名は、dry-runの件数を見て承認を得てから)
 
 ## 【完了・前ミッション・完了・2026-11-11開始、2026-11-12に先方が了承→実装・マージ・dev検証・kanameone反映済み、マニュアル更新(PR #1228)もマージ済み、先方への完了報告は2026-11-13に送付済み】複数名が載るFAXの手動複製ボタン(決定記録: `docs/adr/0032-manual-fax-duplication.md`、承認済み計画: `/Users/yyyhhh/.claude/plans/bubbly-swimming-hopcroft.md`)
@@ -435,6 +435,8 @@ cocoro/kanameから、書類（ケアプラン・医療・介護保険証等）�
 - [x] 【対応不要】[PLAUSIBLE、現状実害なし] useRetryDriveExportのonSuccessが`['document', docId]`クエリを無効化しておらず将来的にDrive状態を読むuseDocument(docId)呼び出しが古いキャッシュを表示しうる（frontend/src/hooks/useDriveExportErrors.ts:86。現時点でuseDocument(docId)の唯一の呼び出し元DocumentDetailModal.tsxはDrive系フィールドを読んでいないため実害なし）
 
 ## 🔄 中断点（in-flight）
+
+**2026-12-23(午後)**: PR3(#1278・#1279)をkanameoneへ反映済み(配信物の文言と関数の更新時刻で照合。本番の画面は操作していない)。部分着手のタスクはない。**次の一手**: ①先方への案内文を作る(カイポケCSVの取込と旧字体の表示。送付はdecision-maker) ②先方の取込後に、`backfill-display-filename --official-name --dry-run` の件数を見て承認を得てから実行 ③PR4(Drive出力と改名)をplan modeで計画。未確認: OCRと分割で作るファイル名は自動テストのみ(dev実機では未実行)。以下は以前の記録。
 
 **2026-12-23**: PR2とカイポケ直接取込画面をkanameoneへ反映済み。部分着手のタスクはない。**次の一手**: ADR-0034のPR3(画面の表示と検索)をplan modeで計画する。**先方への案内は、PR3まで終えて画面に旧字体が出る状態にしてから**(decision-makerの指示: devで検証した完成品を反映する。先方に試してもらう手順は挟まない)。検証コマンド: `gh pr list --state open`(0件のはず) / `git log --oneline -4`。以下は以前の記録。
 
