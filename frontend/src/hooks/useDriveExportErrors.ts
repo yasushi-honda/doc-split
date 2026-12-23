@@ -19,6 +19,7 @@ export interface DriveExportErrorRow {
   id: string
   updatedAt: Date | null
   fileName: string
+  customerId: string | null
   customerName: string
   officeName: string
   careManager: string
@@ -40,6 +41,7 @@ export function toDriveExportErrorRow(id: string, data: Record<string, unknown>)
     id,
     updatedAt,
     fileName: displayFileName || fileName || PLACEHOLDER,
+    customerId: (data.customerId as string | undefined) || null,
     customerName: (data.customerName as string | undefined) || PLACEHOLDER,
     officeName: (data.officeName as string | undefined) || PLACEHOLDER,
     careManager: (data.careManager as string | undefined) || PLACEHOLDER,

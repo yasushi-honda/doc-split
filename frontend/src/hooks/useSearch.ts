@@ -15,6 +15,7 @@ import { callFunction } from '@/lib/callFunction';
 export interface SearchResultDocument {
   id: string;
   fileName: string;
+  customerId?: string;
   customerName: string;
   officeName: string;
   documentType: string;

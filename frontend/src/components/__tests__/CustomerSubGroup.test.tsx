@@ -222,3 +222,24 @@ describe('CustomerSubGroup - 保存値「不明顧客」の見出し表示', () 
     expect(screen.getByRole('button', { name: /松本 実/ })).toBeDefined()
   })
 })
+
+describe('CustomerSubGroup - 見出しの正式表記(ADR-0034)', () => {
+  const headingFor = (customers: { id: string; name: string; officialName?: string }[]) =>
+    render(
+      <CustomerSubGroup
+        documents={[makeDocument({ customerName: 'ABC', customerKey: 'abc' })]}
+        customerNameIndex={buildCustomerNameIndex(customers)}
+      />
+    )
+
+  it('グループキーで1人に定まれば正式表記を出す', () => {
+    headingFor([{ id: 'a', name: 'ABC', officialName: '別表記太郎' }])
+    expect(screen.getByText('別表記太郎')).toBeDefined()
+  })
+
+  it('同じグループキーの利用者が2人いれば保存名のまま', () => {
+    headingFor([{ id: 'a', name: 'ABC', officialName: '別表記太郎' }, { id: 'b', name: 'abc' }])
+    expect(screen.queryByText('別表記太郎')).toBeNull()
+    expect(screen.getByText('ABC')).toBeDefined()
+  })
+})

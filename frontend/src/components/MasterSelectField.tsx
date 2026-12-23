@@ -26,6 +26,7 @@ import { cn } from '@/lib/utils';
 import { getDisplayName } from '@/utils/displayName';
 import { masterCandidateFilter } from '@/lib/masterCandidateFilter';
 import { formatCustomerNameForDisplay } from '@/lib/documentUtils';
+import { buildOfficialNameResolver } from '@shared/customerOfficialName';
 import { RegisterNewMasterModal, type MasterType, type RegisteredMasterInfo } from './RegisterNewMasterModal';
 
 // ============================================
@@ -36,7 +37,8 @@ export type MasterFieldType = 'customer' | 'office' | 'documentType' | 'careMana
 
 export interface MasterItem {
   id: string;
-  name: string;
+  name: string;     // 保存値。onChangeにはこちらを渡す
+  officialName?: string; // 利用者の正式表記(表示用、ADR-0034)
   subText?: string; // フリガナ、短縮名など
   notes?: string;   // 区別用補足情報
   score?: number;   // OCRマッチスコア（候補表示用）
@@ -45,6 +47,8 @@ export interface MasterItem {
 interface MasterSelectFieldProps {
   type: MasterFieldType;
   value: string;
+  /** 選択中のマスターID。同名が複数いるときに閉じた状態の表示を本人に合わせる */
+  selectedId?: string;
   items: MasterItem[];
   suggestedItems?: MasterItem[]; // OCR候補（優先表示）
   onChange: (value: string, item?: MasterItem) => void;
@@ -63,6 +67,12 @@ const typeConfig: Record<MasterFieldType, { icon: typeof User; label: string; ad
   careManager: { icon: UserCheck, label: '担当ケアマネ', addLabel: '', suggestedLabel: 'OCR候補' },
 };
 
+/** IDである値は絞り込みに使わず、keywords(表示名・保存名)だけを照合する */
+function filterByKeywords(_id: string, search: string, keywords?: string[]): number {
+  const [label = '', ...rest] = keywords ?? [];
+  return masterCandidateFilter(label, search, rest);
+}
+
 // ============================================
 // メインコンポーネント
 // ============================================
@@ -70,6 +80,7 @@ const typeConfig: Record<MasterFieldType, { icon: typeof User; label: string; ad
 export function MasterSelectField({
   type,
   value,
+  selectedId,
   items,
   suggestedItems,
   onChange,
@@ -101,13 +112,21 @@ export function MasterSelectField({
   // OCR候補以外のアイテム
   const otherItems = items.filter(item => !suggestedIds.has(item.id));
 
+  // 閉じた状態の表示: 本人を特定できるときだけ正式表記にする
+  // (候補欄と一覧の両方にある利用者は、一覧の1件として数える)
+  const masters = new Map([...(suggestedItems ?? []), ...items].map(item => [item.id, item]));
+  const valueLabel = buildOfficialNameResolver([...masters.values()])(selectedId, value) ?? value;
+
   // 候補アイテムをレンダリング
   const renderItem = (item: MasterItem, showScore?: boolean) => {
-    const displayText = getDisplayName(item.name, item.notes);
+    const displayText = getDisplayName(item.officialName ?? item.name, item.notes);
     return (
       <CommandItem
-        key={item.id}
-        value={displayText}
+        // cmdkはvalueが変わらないとkeywordsを登録し直さないため、表記が後から届いたら作り直す
+        key={`${item.id}:${displayText}:${item.name}`}
+        // 値はID(表示が同じ別人を区別する)。絞り込みは表示名と保存名のkeywordsで行う
+        value={item.id}
+        keywords={[displayText, getDisplayName(item.name, item.notes)]}
         onSelect={() => {
           onChange(item.name, item);
           setOpen(false);
@@ -146,13 +165,13 @@ export function MasterSelectField({
             disabled={disabled}
           >
             <span className={cn("truncate", !value && "text-muted-foreground")}>
-              {(type === 'customer' ? formatCustomerNameForDisplay(value) : value) || placeholder}
+              {(type === 'customer' ? formatCustomerNameForDisplay(valueLabel) : value) || placeholder}
             </span>
             <ChevronDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
           </Button>
         </PopoverTrigger>
         <PopoverContent className="w-[300px] p-0" align="start">
-          <Command filter={masterCandidateFilter}>
+          <Command filter={filterByKeywords}>
             <CommandInput placeholder={`${config.label}を検索...`} />
             <CommandList className="max-h-[250px] overflow-y-auto">
               <CommandEmpty>該当なし</CommandEmpty>

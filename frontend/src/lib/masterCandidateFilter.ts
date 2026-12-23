@@ -11,8 +11,13 @@
  * 前方一致/部分一致の2段階ティアに単純化し、同ティア内は候補文字列が短い
  * (よりシンプルな)ものほど上位に来るよう明示的にスコアリングする。
  */
-export function masterCandidateFilter(value: string, search: string): number {
+export function masterCandidateFilter(value: string, search: string, keywords?: string[]): number {
   if (!search) return 1;
+  // keywordsは表示と違う表記(正式表記を表示するときの保存名、ADR-0034)。最も高い点を採る
+  return Math.max(...[value, ...(keywords ?? [])].map((text) => scoreText(text, search)));
+}
+
+function scoreText(value: string, search: string): number {
 
   const normalizedValue = value.toLowerCase();
   const normalizedSearch = search.toLowerCase();

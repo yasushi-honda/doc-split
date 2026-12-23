@@ -19,16 +19,19 @@ import { expect } from 'chai';
 import * as admin from 'firebase-admin';
 import functionsTest from 'firebase-functions-test';
 import { searchDocuments, invalidateSearchCache, scanForExactMatches } from '../src/search/searchDocuments';
+import * as officialNameQuery from '../src/search/officialNameQuery';
+const { invalidateOfficialNameCache } = officialNameQuery;
 import { processSearchIndexTrigger } from '../src/search/searchIndexer';
 import { cleanupCollections } from './helpers/cleanupEmulator';
 
 const test = functionsTest();
 const wrapped = test.wrap(searchDocuments);
 const db = admin.firestore();
-const COLLECTIONS_TO_CLEAN: readonly string[] = ['documents', 'users', 'search_index'];
+const COLLECTIONS_TO_CLEAN: readonly string[] = ['documents', 'users', 'search_index', 'masters/customers/items'];
 const UID = 'test-user-exact-match';
 
 interface SeedInput {
+  customerId?: string;
   customerName?: string;
   officeName?: string;
   documentType?: string;
@@ -44,6 +47,7 @@ async function seedIndexed(docId: string, input: SeedInput): Promise<void> {
   const data: Record<string, unknown> = {
     fileName: input.fileName ?? `${docId}.pdf`,
     customerName: input.customerName ?? '',
+    ...(input.customerId ? { customerId: input.customerId } : {}),
     officeName: input.officeName ?? '',
     documentType: input.documentType ?? '',
     fileDate: input.fileDate === undefined ? null : input.fileDate === null ? null : admin.firestore.Timestamp.fromDate(input.fileDate),
@@ -56,7 +60,7 @@ async function seedIndexed(docId: string, input: SeedInput): Promise<void> {
 }
 
 interface SearchResponse {
-  documents: Array<{ id: string; officeName: string; customerName: string; fileName: string }>;
+  documents: Array<{ id: string; officeName: string; customerName: string; customerId?: string; fileName: string }>;
   total: number;
   hasMore: boolean;
   truncated?: boolean;
@@ -81,6 +85,7 @@ describe('searchDocuments 完全一致優先 (contract: 2)', () => {
   beforeEach(async () => {
     await cleanupCollections(db, COLLECTIONS_TO_CLEAN);
     invalidateSearchCache();
+    invalidateOfficialNameCache();
     await db.doc(`users/${UID}`).set({ email: 'u@example.com', role: 'user' });
   });
 
@@ -454,6 +459,132 @@ describe('searchDocuments 完全一致優先 (contract: 2)', () => {
       );
 
       expect(scan.matches.map((m) => m.docId)).to.deep.equal(['ok']);
+    });
+  });
+
+  describe('利用者の正式表記(ADR-0034)', () => {
+    // 「惠」「澤」は変換表で寄る字だが、検索の照合は変換表を通さないため、正式表記の読み替えが要る
+    async function seedMaster(id: string, name: string, officialName?: string): Promise<void> {
+      await db.doc(`masters/customers/items/${id}`).set({ name, ...(officialName ? { officialName } : {}) });
+    }
+
+    beforeEach(async () => {
+      await seedMaster('cust-a', '沢村恵', '澤村 惠');
+      await seedMaster('cust-b', '沢田一郎');
+      await seedIndexed('a1', { customerId: 'cust-a', customerName: '沢村恵', officeName: '北事業所' });
+      await seedIndexed('b1', { customerId: 'cust-b', customerName: '沢田一郎', officeName: '南事業所' });
+    });
+
+    for (const query of ['澤村', '澤村惠', '澤村 惠', '沢村', '沢村恵']) {
+      it(`「${query}」で本人の書類が完全一致で返り、customerIdが付く`, async () => {
+        const r = await search(query, { contract: 2 });
+
+        expect(ids(r)).to.deep.equal(['a1']);
+        expect(r.matchMode).to.equal('exact');
+        expect(r.documents[0]!.customerId).to.equal('cust-a');
+      });
+    }
+
+    it('旧字体の語と事業所名のANDが効く', async () => {
+      expect(ids(await search('澤村 北事業所', { contract: 2 }))).to.deep.equal(['a1']);
+      const none = await search('澤村 南事業所', { contract: 2 });
+      // 読み替えの候補は緩い一致に混ざらない
+      expect(ids(none)).to.deep.equal([]);
+      expect(none.total).to.equal(0);
+      expect(none.scanComplete).to.equal(true);
+    });
+
+    it('名前の一部が同じ別人は混ざらない', async () => {
+      await seedIndexed('other', { customerName: '沢村恵子' });
+
+      expect(ids(await search('澤村惠', { contract: 2 }))).to.deep.equal(['a1']);
+      expect(ids(await search('澤村', { contract: 2 }))).to.deep.equal(['a1']);
+    });
+
+    it('同姓同名は、正式表記を持つ方の書類だけが旧字体で当たる', async () => {
+      await seedMaster('cust-t1', '高橋一郎', '髙橋一郎');
+      await seedMaster('cust-t2', '高橋一郎');
+      await seedIndexed('t1', { customerId: 'cust-t1', customerName: '高橋一郎' });
+      await seedIndexed('t2', { customerId: 'cust-t2', customerName: '高橋一郎' });
+      await seedIndexed('t-noid', { customerName: '高橋一郎' });
+
+      expect(ids(await search('髙橋', { contract: 2 }))).to.deep.equal(['t1']);
+      expect(ids(await search('高橋', { contract: 2 }))).to.deep.equal(['t-noid', 't1', 't2']);
+    });
+
+    it('姓と名が1文字ずつの利用者も、旧字体で当たる', async () => {
+      await seedMaster('cust-h', '林 恵', '林 惠');
+      await seedIndexed('h1', { customerId: 'cust-h', customerName: '林 恵' });
+
+      expect(ids(await search('林惠', { contract: 2 }))).to.deep.equal(['h1']);
+    });
+
+    it('マスターを読めないときは今の検索のまま続け、その結果はキャッシュしない', async () => {
+      const original = officialNameQuery.loadOfficialNameMasters;
+      const mutable = officialNameQuery as { loadOfficialNameMasters: typeof original };
+      mutable.loadOfficialNameMasters = async () => {
+        throw new Error('unavailable');
+      };
+      try {
+        expect(ids(await search('沢村', { contract: 2 }))).to.deep.equal(['a1']);
+        expect((await search('澤村', { contract: 2 })).total).to.equal(0);
+      } finally {
+        mutable.loadOfficialNameMasters = original;
+      }
+
+      expect(ids(await search('澤村', { contract: 2 }))).to.deep.equal(['a1']);
+    });
+
+    it('正式表記は利用者名にだけ効く(同じ文字列の事業所は読み替えない)', async () => {
+      await seedIndexed('office', { customerName: '田中太郎', officeName: '沢村恵事業所' });
+
+      expect(ids(await search('澤村', { contract: 2 }))).to.deep.equal(['a1']);
+    });
+
+    it('contract未指定(旧画面)の結果は変わらない', async () => {
+      expect((await search('澤村惠')).total).to.equal(0);
+    });
+
+    it('日付のみの検索でもcustomerIdが付く', async () => {
+      await seedIndexed('dated', { customerId: 'cust-a', customerName: '沢村恵', fileDate: new Date(Date.UTC(2026, 4, 1)) });
+
+      const r = await search('2026', { contract: 2 });
+
+      expect(r.documents.find((d) => d.id === 'dated')?.customerId).to.equal('cust-a');
+    });
+
+    it('緩い一致の結果にもcustomerIdが付く', async () => {
+      // 「沢村美」は完全一致が無く、2文字断片「沢村」で当たる
+      const r = await search('沢村美', { contract: 2 });
+
+      expect(r.matchMode).to.equal('fuzzy');
+      expect(r.documents[0]!.customerId).to.equal('cust-a');
+    });
+
+    it('noCacheはマスターも読み直す', async () => {
+      expect((await search('髙田', { contract: 2 })).total).to.equal(0);
+      await db.doc('masters/customers/items/cust-b').set({ name: '沢田一郎', officialName: '髙田一郎' });
+
+      expect(ids(await search('髙田', { contract: 2, noCache: true }))).to.deep.equal(['b1']);
+    });
+  });
+
+  describe('scanForExactMatches: 読み替えの候補', () => {
+    it('照合の上限では、元の候補を読み替えだけの候補より先に見る', async () => {
+      await seedIndexed('direct', { officeName: '澤村事業所' });
+      await seedIndexed('alias', { customerName: '沢村恵' });
+
+      const scan = await scanForExactMatches(
+        [
+          { docId: 'alias', score: 0, coverage: 5, aliasOnly: true },
+          { docId: 'direct', score: 1, coverage: 1 },
+        ],
+        ['澤村'],
+        null,
+        1
+      );
+
+      expect(scan.matches.map((m) => m.docId)).to.deep.equal(['direct']);
     });
   });
 });

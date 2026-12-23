@@ -37,6 +37,7 @@ import { isCustomerConfirmed } from '@/hooks/useProcessingHistory';
 import { CustomerSubGroup } from './CustomerSubGroup';
 import { MultiCustomerBadge } from '@/components/MultiCustomerBadge';
 import { getStatusConfig, formatTimestamp, formatCustomerNameForDisplay } from '@/lib/documentUtils';
+import { buildOfficialNameResolver } from '@shared/customerOfficialName';
 import { getDisplayFileName } from '@/utils/getDisplayFileName';
 import { resolveCustomerUnconfirmedReason } from '@shared/customerIdentity';
 import type { Document } from '@shared/types';
@@ -67,9 +68,11 @@ interface DocumentRowProps {
   /** error 書類の「再試行」(#524)。未指定時はボタン非表示 */
   onRetry?: (document: Document) => void;
   identityLookup?: CustomerIdentityLookup;
+  /** 利用者名の正式表記(ADR-0034)。無ければ保存名を表示する */
+  officialName?: string;
 }
 
-function DocumentRow({ document, groupType, onClick, onRetry, identityLookup }: DocumentRowProps) {
+function DocumentRow({ document, groupType, onClick, onRetry, identityLookup, officialName }: DocumentRowProps) {
   const statusConfig = getStatusConfig(document.status);
 
   // 選択待ち判定（顧客・事業所）
@@ -115,11 +118,11 @@ function DocumentRow({ document, groupType, onClick, onRetry, identityLookup }: 
       case 'customer':
         return document.documentType || '未判定';
       case 'office':
-        return formatCustomerNameForDisplay(document.customerName) || '未判定';
+        return formatCustomerNameForDisplay(officialName ?? document.customerName) || '未判定';
       case 'documentType':
-        return formatCustomerNameForDisplay(document.customerName) || '未判定';
+        return formatCustomerNameForDisplay(officialName ?? document.customerName) || '未判定';
       case 'careManager':
-        return formatCustomerNameForDisplay(document.customerName) || '未判定';
+        return formatCustomerNameForDisplay(officialName ?? document.customerName) || '未判定';
       default:
         return document.documentType || '未判定';
     }
@@ -398,6 +401,10 @@ export function GroupDocumentList({
   // 担当CM別の利用者行に契約終了切替ボタンを出すための名前キー索引(2026-10-27、kaname要望)。
   // useCustomers()のキャッシュ共有により追加フェッチなし。他のgroupTypeでは使わないため作らない
   const { data: customerMasters } = useCustomers();
+  const resolveOfficialName = useMemo(
+    () => buildOfficialNameResolver(customerMasters ?? []),
+    [customerMasters]
+  );
   const customerNameIndex = useMemo(
     () => (groupType === 'careManager' ? buildCustomerNameIndex(customerMasters) : undefined),
     [groupType, customerMasters]
@@ -580,6 +587,7 @@ export function GroupDocumentList({
           {visibleDocuments.map((doc) => (
             <DocumentRow
               key={doc.id}
+              officialName={resolveOfficialName(doc.customerId, doc.customerName)}
               document={doc}
               groupType={groupType}
               onClick={() => onDocumentSelect?.(doc.id)}

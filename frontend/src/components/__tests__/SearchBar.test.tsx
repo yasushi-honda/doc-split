@@ -14,6 +14,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { SearchBar } from '../SearchBar'
 
+let mockCustomers: { id: string; name: string; officialName?: string }[] = []
+vi.mock('@/hooks/useMasters', () => ({
+  useCustomers: () => ({ data: mockCustomers }),
+}))
+
 vi.mock('@/hooks/useSearch', async () => ({
   useDebouncedSearch: vi.fn(),
 }))
@@ -255,5 +260,17 @@ describe('SearchBar — 完全一致優先のお知らせ (かなめ様の相談
     setupMockedSearch({ isLoading: true, matchMode: 'fuzzy', scanComplete: false })
     renderAndOpen()
     expect(screen.queryByRole('status')).toBeNull()
+  })
+})
+
+describe('SearchBar — 利用者の正式表記(ADR-0034)', () => {
+  it('検索結果の利用者名を、customerIdから解決した正式表記で表示する', () => {
+    mockCustomers = [{ id: 'cust-1', name: '鈴木花子', officialName: '鈴木華子' }]
+    setupMockedSearch({
+      results: [{ id: 'doc-9', fileName: 'a.pdf', customerId: 'cust-1', customerName: '鈴木花子', officeName: '', documentType: '請求書', fileDate: null, score: 1 }],
+    })
+    renderAndOpen()
+    expect(screen.getByText('鈴木華子')).toBeDefined()
+    mockCustomers = []
   })
 })

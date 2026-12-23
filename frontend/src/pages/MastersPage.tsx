@@ -212,6 +212,7 @@ function CustomersMaster() {
   const filteredCustomers = customers?.filter(
     (c) =>
       c.name.includes(searchText) ||
+      (c.officialName ?? '').includes(searchText) ||
       (c.furigana ?? '').includes(searchText)
   )
 
@@ -430,7 +431,14 @@ function CustomersMaster() {
                   <TableRow key={customer.id}>
                     <TableCell className="font-medium">
                       <div className="flex items-center gap-2">
-                        {customer.name}
+                        {customer.officialName ? (
+                          <span>
+                            {customer.officialName}
+                            <span className="ml-1 text-xs font-normal text-gray-500">({customer.name})</span>
+                          </span>
+                        ) : (
+                          customer.name
+                        )}
                         {customer.isContractEnded && (
                           <Badge variant="outline" className="text-gray-500">契約終了</Badge>
                         )}

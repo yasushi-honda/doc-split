@@ -45,6 +45,11 @@ vi.mock('@/hooks/useDriveExportErrors', () => ({
   useRetryDriveExport: () => ({ mutateAsync: mockMutateAsync, isPending: mockIsPending }),
 }))
 
+let mockCustomers: { id: string; name: string; officialName?: string }[] = []
+vi.mock('@/hooks/useMasters', () => ({
+  useCustomers: () => ({ data: mockCustomers }),
+}))
+
 vi.mock('@/stores/authStore', () => ({
   useAuthStore: (selector: (state: { isAdmin: boolean }) => unknown) =>
     selector({ isAdmin: mockIsAdmin }),
@@ -52,6 +57,7 @@ vi.mock('@/stores/authStore', () => ({
 
 const sampleRow: DriveExportErrorRow = {
   id: 'doc-1',
+  customerId: null,
   updatedAt: new Date('2026-07-21T10:00:00'),
   fileName: '介護保険被保険者証.pdf',
   customerName: '鈴木花子',
@@ -217,5 +223,16 @@ describe('ErrorsPage - Driveエクスポートエラータブ', () => {
     render(<ErrorsPage />)
     expect(screen.getByText('エラー一覧')).toBeDefined()
     expect(screen.getByText('全エラー')).toBeDefined()
+  })
+})
+
+describe('ErrorsPage - 利用者の正式表記(ADR-0034)', () => {
+  it('利用者名の列を正式表記で表示する', () => {
+    mockCustomers = [{ id: 'cust-1', name: '鈴木花子', officialName: '鈴木華子' }]
+    mockRows = [{ ...sampleRow, customerId: 'cust-1' }]
+    render(<ErrorsPage />)
+    openDriveTab()
+    expect(screen.getByText('鈴木華子')).toBeTruthy()
+    mockCustomers = []
   })
 })

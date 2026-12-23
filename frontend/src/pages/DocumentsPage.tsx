@@ -26,7 +26,8 @@ import { toast } from 'sonner'
 import { format } from 'date-fns'
 import { ja } from 'date-fns/locale'
 import { Timestamp } from 'firebase/firestore'
-import { formatTimestamp, formatCustomerNameForDisplay, isMultiCustomerPending } from '@/lib/documentUtils'
+import { formatTimestamp, isMultiCustomerPending } from '@/lib/documentUtils'
+import { useCustomerDisplayName } from '@/hooks/useCustomerDisplayName'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -247,7 +248,10 @@ function DocumentRow({
   showCheckbox,
   isProcessing,
   identityLookup,
+  customerLabel,
 }: {
+  /** 利用者名の表示(正式表記があればそれ、ADR-0034) */
+  customerLabel: string
   document: Document
   onClick: () => void
   isSelected: boolean
@@ -339,7 +343,7 @@ function DocumentRow({
         </div>
       </td>
       <td className="px-2 py-2 text-xs text-gray-700 sm:px-4 sm:py-3 sm:text-sm">
-        <div>{formatCustomerNameForDisplay(document.customerName) || '未判定'}</div>
+        <div>{customerLabel || '未判定'}</div>
         {/* 担当CM表示 (Issue #813)。#424教訓により列は増やさず、既存の顧客名セル内に小さく併記する */}
         {document.careManager && (
           <div className="truncate text-[11px] text-gray-400">担当CM: {document.careManager}</div>
@@ -591,6 +595,7 @@ export function DocumentsPage() {
   // 同姓同名バッジ判定用(2026-07-26追加)。書類一覧(テーブルビュー)は5箇所のうち唯一
   // useCustomers()の新規読込が増える画面(kanameone 1355件、staleTime5分キャッシュ共有)
   const identityLookup = useCustomerIdentityLookup()
+  const customerDisplayName = useCustomerDisplayName()
 
   // ソートハンドラ
   const handleSort = useCallback((field: SortField) => {
@@ -1498,6 +1503,7 @@ export function DocumentsPage() {
                         showCheckbox={!!selectionMode}
                         isProcessing={isBulkOperating}
                         identityLookup={identityLookup}
+                        customerLabel={customerDisplayName(doc.customerId, doc.customerName)}
                       />
                     ))}
                   </tbody>

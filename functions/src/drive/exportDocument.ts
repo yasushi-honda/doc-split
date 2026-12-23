@@ -48,6 +48,7 @@ import { findOrCreateFolder } from './findOrCreateFolder';
 import { MASTER_PATHS } from '../utils/masterPaths';
 import type { Document, CustomerMaster, DriveFolderTemplate } from '../../../shared/types';
 import { buildCustomerUnconfirmedMessage } from './customerUnconfirmedMessage';
+import { buildOfficialNameResolver } from '../../../shared/customerOfficialName';
 import { isCustomerUnconfirmed } from './customerAmbiguityGate';
 
 const db = admin.firestore();
@@ -350,15 +351,23 @@ export async function exportDocument(
   // (customerAmbiguityGate.ts参照)にも再利用する(追加読み込みコストゼロ)。
   let customerFurigana: string | undefined;
   let customerMasterName: string | null = null;
+  let officialName: string | undefined;
   if (doc.customerId) {
     const customerSnap = await firestore.doc(`${MASTER_PATHS.customers}/${doc.customerId}`).get();
     const customerMaster = customerSnap.data() as CustomerMaster | undefined;
     customerFurigana = customerMaster?.furigana;
     customerMasterName = customerMaster?.name ?? null;
+    if (customerMaster) {
+      // エラー文の表示用(ADR-0034)。照合・フォルダ名には使わない
+      officialName = buildOfficialNameResolver([{ ...customerMaster, id: doc.customerId }])(
+        doc.customerId,
+        doc.customerName
+      );
+    }
   }
 
   if (await isCustomerUnconfirmed(doc, { firestore, customerMasterName })) {
-    throw new CustomerUnconfirmedError(doc.customerName || '未判定');
+    throw new CustomerUnconfirmedError(officialName ?? (doc.customerName || '未判定'));
   }
 
   // documentCategoryセグメントのフォルダ名は、doc.category(OCR実行時点のmastersスナップショット)

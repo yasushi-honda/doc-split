@@ -62,7 +62,7 @@ import {
 } from '@/hooks/useDriveExportErrors'
 import { toast } from 'sonner'
 import { getCallableErrorMessage } from '@/lib/callFunction'
-import { formatCustomerNameForDisplay } from '@/lib/documentUtils'
+import { useCustomerDisplayName } from '@/hooks/useCustomerDisplayName'
 import { useAuthStore } from '@/stores/authStore'
 import type { ErrorRecord, ErrorStatus, ErrorType } from '@shared/types'
 
@@ -532,6 +532,7 @@ function ErrorRow({ error }: ErrorRowProps) {
 
 function DriveExportErrorsTab() {
   const { data: rows, isLoading, refetch } = useDriveExportErrors()
+  const customerDisplayName = useCustomerDisplayName()
 
   return (
     <div className="space-y-6">
@@ -570,7 +571,11 @@ function DriveExportErrorsTab() {
               </TableHeader>
               <TableBody>
                 {rows?.map((row) => (
-                  <DriveExportErrorRow key={row.id} row={row} />
+                  <DriveExportErrorRow
+                    key={row.id}
+                    row={row}
+                    customerLabel={customerDisplayName(row.customerId, row.customerName)}
+                  />
                 ))}
               </TableBody>
             </Table>
@@ -582,10 +587,11 @@ function DriveExportErrorsTab() {
 }
 
 interface DriveExportErrorRowProps {
+  customerLabel: string
   row: DriveExportErrorRow
 }
 
-function DriveExportErrorRow({ row }: DriveExportErrorRowProps) {
+function DriveExportErrorRow({ row, customerLabel }: DriveExportErrorRowProps) {
   const isAdmin = useAuthStore((s) => s.isAdmin)
   const retry = useRetryDriveExport()
   const [isDetailOpen, setIsDetailOpen] = useState(false)
@@ -623,7 +629,7 @@ function DriveExportErrorRow({ row }: DriveExportErrorRowProps) {
         <TableCell className="max-w-[200px] truncate" title={row.fileName}>
           {row.fileName}
         </TableCell>
-        <TableCell>{formatCustomerNameForDisplay(row.customerName)}</TableCell>
+        <TableCell>{customerLabel}</TableCell>
         <TableCell>{row.documentType}</TableCell>
         <TableCell className="max-w-[240px] truncate" title={row.driveExportError}>
           {row.driveExportError}
@@ -687,7 +693,7 @@ function DriveExportErrorRow({ row }: DriveExportErrorRowProps) {
               </div>
               <div>
                 <p className="text-sm text-gray-500">利用者名</p>
-                <p>{formatCustomerNameForDisplay(row.customerName)}</p>
+                <p>{customerLabel}</p>
               </div>
               <div>
                 <p className="text-sm text-gray-500">事業所</p>

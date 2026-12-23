@@ -24,6 +24,7 @@ import {
 } from '@/components/ui/dialog'
 import { MasterSelectField, type MasterItem } from '@/components/MasterSelectField'
 import { useCustomerMasters } from '@/hooks/useDocuments'
+import { buildOfficialNameResolver } from '@shared/customerOfficialName'
 import { useDuplicateDocument } from '@/hooks/useDuplicateDocument'
 import { getCallableErrorCode, getCallableErrorMessage } from '@/lib/callFunction'
 import { getDisplayName } from '@/utils/displayName'
@@ -36,6 +37,7 @@ const MAX_TARGETS = MANUAL_DUPLICATION_MAX_GROUP_SIZE - 1
 interface SelectedCustomer {
   id: string
   name: string
+  officialName?: string
   notes?: string
   careManagerName?: string
 }
@@ -49,7 +51,7 @@ interface DuplicateDocumentModalProps {
 
 /** 同姓同名を区別できるよう、区別用メモ・担当ケアマネを併記した表示名 */
 function describeCustomer(c: SelectedCustomer): string {
-  const base = getDisplayName(c.name, c.notes)
+  const base = getDisplayName(c.officialName ?? c.name, c.notes)
   return c.careManagerName ? `${base} 担当: ${c.careManagerName}` : base
 }
 
@@ -96,6 +98,7 @@ export function DuplicateDocumentModal({ document, open, onOpenChange }: Duplica
       .map((m) => ({
         id: m.id,
         name: m.name,
+        officialName: m.officialName,
         notes: m.notes,
         subText: m.careManagerName ? `担当: ${m.careManagerName}` : m.furigana,
       }))
@@ -117,6 +120,7 @@ export function DuplicateDocumentModal({ document, open, onOpenChange }: Duplica
     return {
       id: c.customerId,
       name: m?.name ?? c.customerName,
+      officialName: m?.officialName,
       notes: m?.notes ?? c.notes,
       careManagerName: m?.careManagerName ?? c.careManagerName,
     }
@@ -128,6 +132,7 @@ export function DuplicateDocumentModal({ document, open, onOpenChange }: Duplica
     addCustomer({
       id: item.id,
       name: item.name,
+      officialName: m?.officialName,
       notes: item.notes ?? m?.notes,
       careManagerName: m?.careManagerName,
     })
@@ -153,7 +158,10 @@ export function DuplicateDocumentModal({ document, open, onOpenChange }: Duplica
       }
       if (reassigned.length > 0) {
         const names = reassigned
-          .map((entry) => selected.find((s) => s.id === entry.customerId)?.name ?? entry.customerId)
+          .map((entry) => {
+            const s = selected.find((x) => x.id === entry.customerId)
+            return s?.officialName ?? s?.name ?? entry.customerId
+          })
           .join('・')
         toast.warning(
           `${names}用に作った書類は、別の利用者に付け替えられています。その書類を削除してから、もう一度複製してください`
@@ -181,7 +189,10 @@ export function DuplicateDocumentModal({ document, open, onOpenChange }: Duplica
           <DialogTitle>他の利用者用に複製</DialogTitle>
           <DialogDescription>
             このFAXを、ほかの利用者の分の書類として複製します。元の書類は今の利用者（
-            {getDisplayName(document.customerName)}）のままです。
+            {getDisplayName(
+              buildOfficialNameResolver(customerMasters ?? [])(document.customerId, document.customerName) ??
+                document.customerName
+            )}）のままです。
           </DialogDescription>
         </DialogHeader>
 
@@ -251,7 +262,7 @@ export function DuplicateDocumentModal({ document, open, onOpenChange }: Duplica
                     <span>{describeCustomer(s)}</span>
                     <button
                       type="button"
-                      aria-label={`${getDisplayName(s.name, s.notes)}を外す`}
+                      aria-label={`${getDisplayName(s.officialName ?? s.name, s.notes)}を外す`}
                       onClick={() => removeCustomer(s.id)}
                       disabled={isPending}
                       className="rounded p-1 text-muted-foreground hover:bg-gray-100"
