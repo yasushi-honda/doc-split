@@ -63,6 +63,11 @@ vi.mock('../useDocuments', async (importOriginal) => {
   }
 })
 
+const mockFetchCustomers = vi.fn(async () => [] as unknown[])
+vi.mock('../useMasters', () => ({
+  fetchCustomers: () => mockFetchCustomers(),
+}))
+
 import { useDocumentEdit } from '../useDocumentEdit'
 
 const makeDocument = (overrides: Partial<Document> = {}): Document => ({
@@ -1408,5 +1413,36 @@ describe('useDocumentEdit - エラー状態のリセット(code-review high Find
     rerender({ document: docB })
 
     expect(result.current.error).toBeNull()
+  })
+})
+
+describe('useDocumentEdit - ファイル名の正式表記(ADR-0034)', () => {
+  const masters = [
+    { id: 't1', name: '高橋一郎', officialName: '髙橋一郎' },
+    { id: 't2', name: '高橋一郎' },
+  ]
+  const fileNameAfter = async (from: string, to: string, known: typeof masters | undefined) => {
+    vi.clearAllMocks()
+    const doc = makeDocument({ customerName: '高橋一郎', customerId: from, customerConfirmed: true, officeConfirmed: true })
+    const { result } = renderHook(() => useDocumentEdit(doc, known))
+    act(() => result.current.startEditing())
+    act(() => result.current.updateField('customerId', to))
+    await act(async () => { await result.current.saveChanges() })
+    return mockUpdateDoc.mock.calls[0]![1] as { displayFileName: string; customerName: string }
+  }
+
+  it('同姓同名の別人へ選び直すと(customerIdだけの変更)、その方の表記で作り直す', async () => {
+    const saved = await fileNameAfter('t2', 't1', masters)
+    expect(saved.displayFileName).toContain('髙橋一郎')
+    expect(saved.customerName).toBe('高橋一郎')
+  })
+
+  it('正式表記の無い方を選んだときは保存名', async () => {
+    expect((await fileNameAfter('t1', 't2', masters)).displayFileName).toContain('高橋一郎')
+  })
+
+  it('一覧が未取得なら保存前に取りに行く', async () => {
+    mockFetchCustomers.mockResolvedValueOnce(masters)
+    expect((await fileNameAfter('t2', 't1', undefined)).displayFileName).toContain('髙橋一郎')
   })
 })

@@ -23,6 +23,7 @@ import { buildSplitDocumentData } from './splitDocumentBuilder';
 import { generateDisplayFileName } from '../../../shared/generateDisplayFileName';
 import { timestampToDateString } from '../utils/timestampHelpers';
 import { loadMasterData } from '../utils/loadMasterData';
+import { resolveOfficialNameById } from '../utils/officialNameById';
 import { sanitizeFilenameForStorage } from '../utils/fileNaming';
 import { createSplitProvenance, createRotationProvenance, createGenesisProvenance } from './provenance';
 import { resolveDetailFields, readDocWithDetail } from '../ocr/documentDetail';
@@ -672,9 +673,10 @@ export const splitPdf = onCall(
               };
 
           // displayFileName 生成 (#178 Stage 2 / #182 fallback)
+          const officialName = await resolveOfficialNameById(db, customerId, customerName);
           const displayFileName = generateDisplayFileName({
             documentType,
-            customerName,
+            customerName: officialName ?? customerName,
             officeName,
             fileDate:
               docData.fileDateFormatted ?? timestampToDateString(docData.fileDate),

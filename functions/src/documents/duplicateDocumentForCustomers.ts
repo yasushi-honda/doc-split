@@ -263,6 +263,7 @@ export async function executeManualDuplication(params: {
     const created: ManualDuplicationResult['created'] = [];
     for (const customerId of plan.toCreate) {
       const master = masterSnaps[requested.indexOf(customerId)].data() as {
+        officialName?: string;
         name: string;
         careManagerName?: string;
       };
@@ -303,6 +304,7 @@ export async function executeManualDuplication(params: {
           target: {
             customerId,
             customerName: master.name,
+            officialName: master.officialName,
             careManagerName: master.careManagerName ?? null,
           },
           distributionId: groupId,

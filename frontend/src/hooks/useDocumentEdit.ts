@@ -6,6 +6,8 @@ import { updateDocumentInListCache, invalidateDocumentAndGroupQueries } from './
 import { isValidCustomerSelection, isValidOfficeSelection, isValidDocumentTypeSelection } from '../lib/documentUtils'
 import { findSameNameCollisionNames } from '@shared/customerIdentity'
 import { generateDisplayFileName } from '@shared/generateDisplayFileName'
+import { buildOfficialNameResolver } from '@shared/customerOfficialName'
+import { fetchCustomers } from './useMasters'
 import type { Document } from '../../../shared/types'
 
 export interface EditLogEntry {
@@ -46,7 +48,7 @@ interface UseDocumentEditResult {
 
 export function useDocumentEdit(
   document: Document | null | undefined,
-  customerMasters?: Array<{ name: string }>
+  customerMasters?: Array<{ name: string; id?: string; officialName?: string }>
 ): UseDocumentEditResult {
   const [isEditing, setIsEditing] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
@@ -350,7 +352,8 @@ export function useDocumentEdit(
 
       // displayFileName 再生成 (#178 Stage 3)
       // changes配列で実際に変更があったフィールドのみ検知（startEditingの初期化値に惑わされない）
-      const displayNameFields = new Set(['documentType', 'customerName', 'officeName', 'fileDate'])
+      // customerIdだけの変更(同姓同名の別人への選び直し)でも正式表記が変わりうる
+      const displayNameFields = new Set(['documentType', 'customerName', 'customerId', 'officeName', 'fileDate'])
       const metaChanged = changes.some((c) => displayNameFields.has(c.field))
       if (metaChanged) {
         const finalDocType = (editedFields.documentType ?? document.documentType) || undefined
@@ -372,9 +375,20 @@ export function useDocumentEdit(
             fileDateStr = `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`
           } catch { /* fileDate変換失敗時は省略 */ }
         }
+        // 正式表記があればファイル名に使う(ADR-0034)。一覧が未取得なら保存前に取りに行く
+        let masters = customerMasters
+        if (!masters) {
+          try {
+            masters = await fetchCustomers()
+          } catch (err) {
+            console.warn('[useDocumentEdit] 利用者一覧を取得できないため、保存名でファイル名を作ります', err)
+          }
+        }
+        const finalCustomerId = editedFields.customerId ?? document.customerId
+        const officialName = buildOfficialNameResolver((masters ?? []).map((m) => ({ ...m, id: m.id ?? '' })))(finalCustomerId, finalCustomer)
         const newDisplayFileName = generateDisplayFileName({
           documentType: finalDocType,
-          customerName: finalCustomer,
+          customerName: officialName ?? finalCustomer,
           officeName: finalOffice,
           fileDate: fileDateStr,
         })

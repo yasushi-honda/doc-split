@@ -315,6 +315,15 @@ describe('buildManualDuplicateDocData (複製の中身: 許可リスト方式)',
     expect(result).to.not.have.property('displayFileName');
   });
 
+  it('正式表記があればファイル名に使い、保存する利用者名はnameのまま(ADR-0034)', () => {
+    const result = buildManualDuplicateDocData(
+      input({ target: { customerId: 'c-new', customerName: '沢村恵', officialName: '澤村惠', careManagerName: null } })
+    );
+
+    expect(result.customerName).to.equal('沢村恵');
+    expect(result.displayFileName).to.include('澤村惠');
+  });
+
   it('元の source オブジェクトを変更しない', () => {
     const source = fullSource();
     const before = JSON.stringify(source);

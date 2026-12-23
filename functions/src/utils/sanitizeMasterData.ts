@@ -75,7 +75,9 @@ export function sanitizeCustomerMasters(
   const droppedEntries: SanitizeDropEntry[] = [];
   for (const c of raw) {
     if (typeof c.name === 'string' && c.name.length > 0) {
+      const officialName = toOptionalNonEmptyString(c.officialName);
       items.push({
+        ...(officialName ? { officialName } : {}),
         id: c.id,
         name: c.name,
         furigana: toOptionalString(c.furigana),

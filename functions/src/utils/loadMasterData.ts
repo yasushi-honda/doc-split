@@ -48,6 +48,7 @@ function toCustomerMaster(id: string, raw: RawDoc): CustomerMaster {
     id,
     name: raw.name as string,
     furigana: raw.furigana as string | undefined,
+    officialName: raw.officialName as string | undefined,
     isDuplicate: raw.isDuplicate as boolean | undefined,
     careManagerName: raw.careManagerName as string | undefined,
     aliases: raw.aliases as string[] | undefined,
