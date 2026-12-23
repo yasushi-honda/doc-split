@@ -27,6 +27,7 @@ import * as admin from 'firebase-admin';
 import { generateDisplayFileName } from '../shared/generateDisplayFileName';
 import { timestampToDateString, type TimestampLike } from '../shared/timestampHelpers';
 import { detectDisplayFileNameChange } from '../shared/detectDisplayFileNameChange';
+import { isCustomerHumanConfirmed } from '../shared/customerIdentity';
 import { buildOfficialNameResolver, type OfficialNameResolver } from '../shared/customerOfficialName';
 import {
   formatDocLine,
@@ -84,7 +85,7 @@ async function backfillOfficialName(): Promise<void> {
 
   await forEachTargetDocument(async (docSnap) => {
     const data = docSnap.data();
-    const officialName = resolve(data.customerId, data.customerName, data.customerConfirmed);
+    const officialName = resolve(data.customerId, data.customerName, isCustomerHumanConfirmed(data));
     if (!officialName) return;
     const plan = planOfficialNameFileName(data, officialName);
     if (plan.kind !== 'update') {
@@ -178,7 +179,7 @@ async function main(): Promise<void> {
         const displayFileName = generateDisplayFileName({
           documentType: data.documentType || undefined,
           customerName:
-            resolveOfficialName(data.customerId, data.customerName, data.customerConfirmed) ??
+            resolveOfficialName(data.customerId, data.customerName, isCustomerHumanConfirmed(data)) ??
             (data.customerName || undefined),
           officeName: data.officeName || undefined,
           fileDate: timestampToDateString(data.fileDate as TimestampLike | null | undefined),

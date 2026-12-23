@@ -85,6 +85,12 @@ export type CustomerIdentityPrecheck =
   | { outcome: 'confirmed' }
   | { outcome: 'needs-collision-check'; trimmedName: string };
 
+/** 利用者が確定済みか。旧形式の書類は needsManualCustomerSelection で読み、両方未設定は未確定 */
+export function isCustomerHumanConfirmed(doc: CustomerIdentityDocFields): boolean {
+  if (doc.customerConfirmed !== undefined) return doc.customerConfirmed;
+  return doc.needsManualCustomerSelection !== undefined ? !doc.needsManualCustomerSelection : false;
+}
+
 /**
  * 同名衝突の確認手前まで(sentinel判定→name↔id乖離チェック→`customerConfirmed`優先のdual-read)を
  * 判定する。判定順序・「両方undefinedのレガシーdocは未確定として扱う」という設計判断は
@@ -106,12 +112,7 @@ export function precheckCustomerIdentity(
     return { outcome: 'unconfirmed', reason: 'name-id-mismatch' };
   }
 
-  const humanConfirmed = doc.customerConfirmed !== undefined
-    ? doc.customerConfirmed
-    : doc.needsManualCustomerSelection !== undefined
-      ? !doc.needsManualCustomerSelection
-      : false; // 両方未設定(レガシーdoc)は「未確定」として扱い、衝突チェックに委ねる
-  if (humanConfirmed) {
+  if (isCustomerHumanConfirmed(doc)) {
     return { outcome: 'confirmed' };
   }
 

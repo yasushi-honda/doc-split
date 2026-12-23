@@ -1441,6 +1441,16 @@ describe('useDocumentEdit - ファイル名の正式表記(ADR-0034)', () => {
     expect((await fileNameAfter('t1', 't2', masters)).displayFileName).toContain('高橋一郎')
   })
 
+  it('推定の利用者を選び直して確定しただけでも、その方の表記で作り直す', async () => {
+    vi.clearAllMocks()
+    const doc = makeDocument({ customerName: '高橋一郎', customerId: 't1', customerConfirmed: false, officeConfirmed: true })
+    const { result } = renderHook(() => useDocumentEdit(doc, masters))
+    act(() => result.current.startEditing())
+    act(() => result.current.updateField('customerId', 't1'))
+    await act(async () => { await result.current.saveChanges() })
+    expect((mockUpdateDoc.mock.calls[0]![1] as { displayFileName: string }).displayFileName).toContain('髙橋一郎')
+  })
+
   it('正式表記が無い利用者どうしの選び直しでは、ファイル名を書き換えない', async () => {
     const saved = await fileNameAfter('t2', 't1', [{ id: 't1', name: '高橋一郎' }, { id: 't2', name: '高橋一郎' }] as typeof masters)
     expect(saved).not.toHaveProperty('displayFileName')

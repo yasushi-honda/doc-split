@@ -145,10 +145,10 @@ jobs:
           FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
 
       - name: Run official name filename integration tests (Firestore emulator)
-        # ADR-0034: 表示ファイル名の生成経路(OCR確定・手動複製・分割用の読み出し)
+        # ADR-0034: 表示ファイル名の生成経路(OCR確定・分割用の読み出し。手動複製は専用stepで実行)
         run: |
           cd functions && firebase emulators:exec --only firestore \
-            'npx mocha --require ts-node/register --timeout 60000 test/officialNameByIdIntegration.test.ts test/ocrCompletionTransactionIntegration.test.ts test/duplicateDocumentForCustomersIntegration.test.ts'
+            'npx mocha --require ts-node/register --timeout 60000 test/loadOfficialNameResolverIntegration.test.ts test/ocrCompletionTransactionIntegration.test.ts'
         env:
           FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
 

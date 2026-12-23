@@ -18,7 +18,8 @@ describe('正式表記の配線(ADR-0034)', () => {
 
   it('分割は利用者IDと確定状態で解決してファイル名に使う', () => {
     const src = source('pdf/pdfOperations.ts');
-    expect(src).to.include('await resolveOfficialNameById(');
+    expect(src).to.include('await loadOfficialNameResolver(db)');
+    expect(src).to.include('resolveOfficialName(customerId, customerName, segment.customerConfirmed ?? false)');
     expect(src).to.include('customerName: officialName ?? customerName');
   });
 
