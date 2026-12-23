@@ -8,6 +8,7 @@ import { findSameNameCollisionNames, stripInternalSpaces } from '../../shared/cu
 export interface AuditMaster {
   id: string;
   name?: unknown;
+  furigana?: unknown;
   aliases?: unknown;
   officialName?: unknown;
 }
@@ -99,6 +100,7 @@ export function auditCustomerOfficialName(masters: AuditMaster[], documents: Aud
   return {
     customers: {
       total: masters.length,
+      furiganaEmpty: masters.filter((m) => typeof m.furigana !== 'string' || m.furigana.trim() === '').length,
       officialNameSet: masters.filter((m) => typeof m.officialName === 'string' && m.officialName !== '').length,
       recoverableFromAlias,
       ambiguousAlias,
