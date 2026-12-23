@@ -4,8 +4,10 @@ import { useQueryClient } from '@tanstack/react-query'
 import { db, auth } from '../lib/firebase'
 import { updateDocumentInListCache, invalidateDocumentAndGroupQueries } from './useDocuments'
 import { isValidCustomerSelection, isValidOfficeSelection, isValidDocumentTypeSelection } from '../lib/documentUtils'
-import { findSameNameCollisionNames } from '@shared/customerIdentity'
+import { findSameNameCollisionNames, isCustomerHumanConfirmed } from '@shared/customerIdentity'
 import { generateDisplayFileName } from '@shared/generateDisplayFileName'
+import { buildOfficialNameResolver } from '@shared/customerOfficialName'
+import { fetchCustomers } from './useMasters'
 import type { Document } from '../../../shared/types'
 
 export interface EditLogEntry {
@@ -46,7 +48,7 @@ interface UseDocumentEditResult {
 
 export function useDocumentEdit(
   document: Document | null | undefined,
-  customerMasters?: Array<{ name: string }>
+  customerMasters?: Array<{ name: string; id?: string; officialName?: string }>
 ): UseDocumentEditResult {
   const [isEditing, setIsEditing] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
@@ -351,7 +353,28 @@ export function useDocumentEdit(
       // displayFileName 再生成 (#178 Stage 3)
       // changes配列で実際に変更があったフィールドのみ検知（startEditingの初期化値に惑わされない）
       const displayNameFields = new Set(['documentType', 'customerName', 'officeName', 'fileDate'])
-      const metaChanged = changes.some((c) => displayNameFields.has(c.field))
+      let metaChanged = changes.some((c) => displayNameFields.has(c.field))
+      // 同姓同名では、利用者IDの変更や確定だけでもファイル名の表記が変わりうる
+      const customerMayRespell = changes.some((c) => c.field === 'customerId') || shouldSetCustomerConfirmed
+
+      // 正式表記(ADR-0034)の解決に使う利用者一覧。未取得なら保存前に取りに行く
+      let masters = customerMasters
+      if (!masters && (metaChanged || customerMayRespell)) {
+        try {
+          masters = await fetchCustomers()
+        } catch (err) {
+          console.warn('[useDocumentEdit] 利用者一覧を取得できないため、保存名でファイル名を作ります', err)
+        }
+      }
+      const resolveOfficialName = buildOfficialNameResolver((masters ?? []).map((m) => ({ ...m, id: m.id ?? '' })))
+      const finalCustomerId = editedFields.customerId ?? document.customerId
+      const confirmedBefore = isCustomerHumanConfirmed(document)
+      const confirmedAfterSave = shouldSetCustomerConfirmed || confirmedBefore
+      const officialName = resolveOfficialName(finalCustomerId, finalCustomerName, confirmedAfterSave)
+      // 表記が実際に変わるときだけ作り直す(手で付けた名前などを無用に上書きしない)
+      if (customerMayRespell && !metaChanged) {
+        metaChanged = officialName !== resolveOfficialName(document.customerId, document.customerName, confirmedBefore)
+      }
       if (metaChanged) {
         const finalDocType = (editedFields.documentType ?? document.documentType) || undefined
         const finalCustomer = (editedFields.customerName ?? document.customerName) || undefined
@@ -374,7 +397,7 @@ export function useDocumentEdit(
         }
         const newDisplayFileName = generateDisplayFileName({
           documentType: finalDocType,
-          customerName: finalCustomer,
+          customerName: officialName ?? finalCustomer,
           officeName: finalOffice,
           fileDate: fileDateStr,
         })

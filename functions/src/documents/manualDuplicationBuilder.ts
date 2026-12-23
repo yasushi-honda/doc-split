@@ -15,7 +15,8 @@
 
 import type { FieldValue } from 'firebase-admin/firestore';
 import { generateDisplayFileName } from '../../../shared/generateDisplayFileName';
-import type { TimestampLike } from '../../../shared/timestampHelpers';
+import { buildOfficialNameResolver } from '../../../shared/customerOfficialName';
+import { formatFileDateJst, type TimestampLike } from '../../../shared/timestampHelpers';
 import { buildFaxDuplicationMemberOverride } from '../ocr/faxDuplication';
 import {
   MANUAL_DUPLICATION_MAX_GROUP_SIZE,
@@ -77,20 +78,6 @@ const CARRIED_FIELDS = [
   'pass2Promotion',
 ] as const;
 
-/** Firestore Timestamp(またはduck-type)を日本時間の YYYY-MM-DD にする。解釈できなければ undefined */
-const JST_DATE_FORMAT = new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'Asia/Tokyo',
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-});
-
-function formatFileDateJst(ts: TimestampLike | null | undefined): string | undefined {
-  if (!ts || typeof ts.seconds !== 'number' || !Number.isFinite(ts.seconds)) return undefined;
-  const date = typeof ts.toDate === 'function' ? ts.toDate() : new Date(ts.seconds * 1000);
-  return JST_DATE_FORMAT.format(date);
-}
-
 /**
  * `gs://bucket/ocr-results/{docId}/{ocrRunId}.txt` から ocrRunId を取り出す。
  * 末尾が区切りの場合・空文字は解釈できないため null。
@@ -103,6 +90,8 @@ export function parseOcrRunId(url: string): string | null {
 export interface ManualDuplicateTarget {
   customerId: string;
   customerName: string;
+  /** 利用者の正式表記(ファイル名にだけ使う) */
+  officialName?: string;
   careManagerName: string | null;
 }
 
@@ -158,7 +147,12 @@ export function buildManualDuplicateDocData(input: BuildManualDuplicateInput): R
     (typeof source.fileDateFormatted === 'string' ? source.fileDateFormatted : undefined);
   const displayFileName = generateDisplayFileName({
     documentType: source.documentType as string | undefined,
-    customerName: target.customerName,
+    // 正式表記があればファイル名に使う(ADR-0034)。保存する利用者名はnameのまま
+    // 空文字や文字列でない値は使わない(共通の解決規則)
+    customerName:
+      buildOfficialNameResolver([
+        { id: target.customerId, name: target.customerName, officialName: target.officialName },
+      ])(target.customerId, target.customerName) ?? target.customerName,
     officeName: source.officeName as string | undefined,
     fileDate: fileDateForName,
   });

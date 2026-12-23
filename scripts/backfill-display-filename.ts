@@ -18,12 +18,23 @@
  * オプション:
  *   --dry-run    変更を行わず対象と生成結果をプレビュー
  *   --force      既に displayFileName が設定済みのドキュメントも上書き
+ *   --official-name  利用者の正式表記(ADR-0034)を持つ書類のうち、保存名で作られた値だけを作り直す
+ *
+ * ログは公開CIに出るため、書類IDと件数だけを出す(氏名・ファイル名を出さない)。
  */
 
 import * as admin from 'firebase-admin';
 import { generateDisplayFileName } from '../shared/generateDisplayFileName';
 import { timestampToDateString, type TimestampLike } from '../shared/timestampHelpers';
 import { detectDisplayFileNameChange } from '../shared/detectDisplayFileNameChange';
+import { isCustomerHumanConfirmed } from '../shared/customerIdentity';
+import { buildOfficialNameResolver, type OfficialNameResolver } from '../shared/customerOfficialName';
+import {
+  formatDocLine,
+  formatOfficialNameSummary,
+  planOfficialNameFileName,
+  type OfficialNameCounts,
+} from './lib/officialNameBackfill';
 
 const projectId = process.env.FIREBASE_PROJECT_ID;
 if (!projectId) {
@@ -33,25 +44,94 @@ if (!projectId) {
 
 const dryRun = process.argv.includes('--dry-run');
 const force = process.argv.includes('--force');
+const officialNameOnly = process.argv.includes('--official-name');
 
 admin.initializeApp({ projectId });
 const db = admin.firestore();
 
 const BATCH_SIZE = 500;
+const TARGET_STATUSES = ['processed', 'split'];
+
+async function loadOfficialNameResolver(): Promise<OfficialNameResolver> {
+  const snapshot = await db.collection('masters/customers/items').select('name', 'officialName').get();
+  return buildOfficialNameResolver(
+    snapshot.docs.map((d) => ({ id: d.id, name: d.get('name'), officialName: d.get('officialName') }))
+  );
+}
+
+/** 対象status の書類を順に渡す */
+async function forEachTargetDocument(
+  handle: (doc: FirebaseFirestore.QueryDocumentSnapshot) => Promise<void>
+): Promise<void> {
+  for (const status of TARGET_STATUSES) {
+    let lastDoc: FirebaseFirestore.QueryDocumentSnapshot | null = null;
+    for (;;) {
+      let query = db.collection('documents').where('status', '==', status).orderBy('processedAt', 'desc').limit(BATCH_SIZE);
+      if (lastDoc) query = query.startAfter(lastDoc);
+      const snapshot = await query.get();
+      for (const doc of snapshot.docs) await handle(doc);
+      if (snapshot.docs.length < BATCH_SIZE) break;
+      lastDoc = snapshot.docs[snapshot.docs.length - 1]!;
+    }
+  }
+}
+
+/**
+ * --official-name: 全件ループとは別の経路。設定済みの値を、保存名で作られたものに限って作り直す。
+ */
+async function backfillOfficialName(): Promise<void> {
+  const resolve = await loadOfficialNameResolver();
+  const counts: OfficialNameCounts = { update: 0, already: 0, mismatch: 0, conflict: 0 };
+
+  await forEachTargetDocument(async (docSnap) => {
+    const data = docSnap.data();
+    const officialName = resolve(data.customerId, data.customerName, isCustomerHumanConfirmed(data));
+    if (!officialName) return;
+    const plan = planOfficialNameFileName(data, officialName);
+    if (plan.kind !== 'update') {
+      counts[plan.kind]++;
+      return;
+    }
+    if (!dryRun) {
+      try {
+        // 読んだ後に編集された書類は、古い情報で上書きしない
+        await docSnap.ref.update(
+          { displayFileName: plan.next, updatedAt: admin.firestore.FieldValue.serverTimestamp() },
+          { lastUpdateTime: docSnap.updateTime }
+        );
+      } catch (error) {
+        if ((error as { code?: number }).code !== 9) throw error; // 9 = FAILED_PRECONDITION
+        console.log(formatDocLine('CONFLICT', docSnap.id));
+        counts.conflict++;
+        return;
+      }
+    }
+    console.log(formatDocLine('CHANGE', docSnap.id));
+    counts.update++;
+  });
+
+  console.log('\n--- 結果 ---');
+  for (const line of formatOfficialNameSummary(counts, dryRun)) console.log(line);
+}
 
 async function main(): Promise<void> {
   console.log(`プロジェクト: ${projectId}`);
   console.log(`モード: ${dryRun ? 'DRY RUN（変更なし）' : '実行'}`);
+  if (officialNameOnly) {
+    console.log('対象: 利用者の正式表記(ADR-0034)への作り直しのみ');
+    await backfillOfficialName();
+    process.exit(0);
+  }
+  const resolveOfficialName = await loadOfficialNameResolver();
   console.log(`上書き: ${force ? 'あり（既存displayFileNameも再生成）' : 'なし（未設定のみ対象）'}`);
   if (force) {
     // #334: shared 版サニタイズ (半角 \ / : * ? " < > | + 全角相当 + 制御文字 → "_") を適用。
-    // 詳細は shared/generateDisplayFileName.ts 参照。operator が変化を把握できるよう old → new 差分を CHANGE ログで出す。
+    // 詳細は shared/generateDisplayFileName.ts 参照。operator が変化を把握できるよう 対象の書類IDを CHANGE ログで出す。
     console.log('⚠️  --force: 既存 displayFileName を shared 版サニタイズで再生成します。');
     console.log('    禁止文字 (\\ / : * ? " < > |) や全角相当・制御文字を含む既存値は変換されます（shared 版サニタイズ適用のため）。');
   }
   console.log('---');
 
-  const targetStatuses = ['processed', 'split'];
   let totalProcessed = 0;
   let totalUpdated = 0;
   // #365: totalSkipped を 2 カウンタに分割 (--force 時の冗長 write 削減量を運用で個別可視化するため)。
@@ -63,7 +143,7 @@ async function main(): Promise<void> {
   let totalNoMeta = 0;
   let totalChanged = 0;
 
-  for (const status of targetStatuses) {
+  for (const status of TARGET_STATUSES) {
     let lastDoc: FirebaseFirestore.QueryDocumentSnapshot | null = null;
     let hasMore = true;
 
@@ -98,7 +178,9 @@ async function main(): Promise<void> {
 
         const displayFileName = generateDisplayFileName({
           documentType: data.documentType || undefined,
-          customerName: data.customerName || undefined,
+          customerName:
+            resolveOfficialName(data.customerId, data.customerName, isCustomerHumanConfirmed(data)) ??
+            (data.customerName || undefined),
           officeName: data.officeName || undefined,
           fileDate: timestampToDateString(data.fileDate as TimestampLike | null | undefined),
         });
@@ -106,7 +188,7 @@ async function main(): Promise<void> {
         if (!displayFileName) {
           totalNoMeta++;
           if (dryRun) {
-            console.log(`  SKIP (メタ不足): ${docSnap.id} [${data.fileName || '(no name)'}]`);
+            console.log(formatDocLine('SKIP', docSnap.id));
           }
           continue;
         }
@@ -124,9 +206,9 @@ async function main(): Promise<void> {
         // noop 以降は 'change' | 'set' のみ。将来の enum 拡張で silent に SET に落ちるのを
         // 防ぐため exhaustive 判定で assertNever する。
         if (action === 'change') {
-          console.log(`  CHANGE: ${docSnap.id} "${oldDisplayFileName}" → "${displayFileName}"`);
+          console.log(formatDocLine('CHANGE', docSnap.id));
         } else if (action === 'set') {
-          console.log(`  SET: ${docSnap.id} ${data.fileName || '(no name)'} → ${displayFileName}`);
+          console.log(formatDocLine('SET', docSnap.id));
         } else {
           // 未知の enum 値到達時は部分 batch commit 前で止めて、operator が partial-apply を
           // 把握できるよう進捗サマリーを error log に出す (#358 silent-failure-hunter Critical)。

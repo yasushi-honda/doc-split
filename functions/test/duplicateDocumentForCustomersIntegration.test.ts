@@ -312,6 +312,19 @@ describe('duplicateDocumentForCustomers 統合テスト (ADR-0032)', () => {
       });
     }
 
+    it('複製先の正式表記はファイル名にだけ使う(ADR-0034)', async () => {
+      await seedUser();
+      await seedStandardCustomers();
+      await db.doc('masters/customers/items/c-a').update({ officialName: 'テスト華子' });
+      await seedSource();
+
+      const result = await run(['c-a']);
+
+      const created = (await db.doc(`documents/${result.created[0]!.documentId}`).get()).data()!;
+      expect(created.customerName).to.equal('テスト花子');
+      expect(created.displayFileName).to.include('テスト華子');
+    });
+
     it('ログイン済みの職員(role=user)は複製できる', async () => {
       await seedSource();
       const result = (await callWrapped({ documentId: 'src1', customerIds: ['c-a'] })) as {

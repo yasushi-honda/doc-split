@@ -23,6 +23,7 @@ import { buildSplitDocumentData } from './splitDocumentBuilder';
 import { generateDisplayFileName } from '../../../shared/generateDisplayFileName';
 import { timestampToDateString } from '../utils/timestampHelpers';
 import { loadMasterData } from '../utils/loadMasterData';
+import { loadOfficialNameResolver } from '../utils/loadOfficialNameResolver';
 import { sanitizeFilenameForStorage } from '../utils/fileNaming';
 import { createSplitProvenance, createRotationProvenance, createGenesisProvenance } from './provenance';
 import { resolveDetailFields, readDocWithDetail } from '../ocr/documentDetail';
@@ -260,6 +261,8 @@ interface SplitSegment {
     score: number;
     isDuplicate: boolean;
   }>;
+  /** 分割画面で利用者を選んで確定したか(splitDocumentBuilderも参照) */
+  customerConfirmed?: boolean;
   /** 手動選択が必要か（顧客） */
   needsManualCustomerSelection?: boolean;
   /** 手動選択が必要か（事業所） */
@@ -563,6 +566,7 @@ export const splitPdf = onCall(
       // segments を accumulate (Firestore set はまだ実行しない)
       // Codex High 3: Firestore は最後に batch.commit で原子書込、partial state を消す
       const accumulated: AccumulatedSegment[] = [];
+      const resolveOfficialName = await loadOfficialNameResolver(db);
 
       try {
         for (const segment of segments) {
@@ -672,9 +676,10 @@ export const splitPdf = onCall(
               };
 
           // displayFileName 生成 (#178 Stage 2 / #182 fallback)
+          const officialName = resolveOfficialName(customerId, customerName, segment.customerConfirmed ?? false);
           const displayFileName = generateDisplayFileName({
             documentType,
-            customerName,
+            customerName: officialName ?? customerName,
             officeName,
             fileDate:
               docData.fileDateFormatted ?? timestampToDateString(docData.fileDate),

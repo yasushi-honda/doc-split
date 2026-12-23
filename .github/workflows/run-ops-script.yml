@@ -45,6 +45,8 @@ on:
           - backfill-display-filename --dry-run
           - backfill-display-filename
           - backfill-display-filename --force
+          - backfill-display-filename --official-name --dry-run
+          - backfill-display-filename --official-name
           - cleanup-duplicates
           - cleanup-duplicates --execute
           - force-reindex --all-drift

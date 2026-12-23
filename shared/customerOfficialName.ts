@@ -13,7 +13,12 @@ export interface OfficialNameSource {
 
 export type OfficialNameResolver = (
   customerId: string | null | undefined,
-  customerName: string | null | undefined
+  customerName: string | null | undefined,
+  /**
+   * 利用者が確定しているか。ファイル名のように残る値を作るときに渡す。false で同名が複数いる場合は
+   * 解決しない(書類のIDはOCRや画面が推定で選んだ側のことがある)
+   */
+  customerConfirmed?: boolean
 ) => string | undefined;
 
 const nameKey = (value: unknown): string =>
@@ -31,9 +36,10 @@ export function buildOfficialNameResolver(masters: readonly OfficialNameSource[]
     else byName.set(key, [master]);
   }
 
-  return (customerId, customerName) => {
+  return (customerId, customerName, customerConfirmed) => {
     const key = nameKey(customerName);
     if (!key) return undefined;
+    if (customerConfirmed === false && (byName.get(key)?.length ?? 0) > 1) return undefined;
     let master: OfficialNameSource | undefined;
     if (customerId) {
       master = byId.get(customerId);

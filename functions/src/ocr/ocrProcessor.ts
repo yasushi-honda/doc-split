@@ -44,6 +44,7 @@ import {
   type CustomerCandidate,
 } from '../utils/extractors';
 import { generateDisplayFileName } from '../../../shared/generateDisplayFileName';
+import { buildOfficialNameResolver, type OfficialNameResolver } from '../../../shared/customerOfficialName';
 import { findSameNameCollisionNames } from '../../../shared/customerIdentity';
 import { loadMasterData } from '../utils/loadMasterData';
 import {
@@ -599,6 +600,8 @@ export async function processDocument(
       extractionFields: { ...extractionFields, ...multiCustomerFields },
       customerCandidates: customerResult.candidates,
       sameNameCollisionNames,
+      // ファイル名にだけ使う(ADR-0034)。割り当て・同姓同名判定には渡さない
+      resolveOfficialName: buildOfficialNameResolver(customers),
       fileDateFormatted: dateResult.formattedDate ?? undefined,
       savedOcrResult,
       pageResults,
@@ -703,6 +706,8 @@ export async function applyOcrCompletionTransaction(input: {
   /** `shared/customerIdentity.ts`の`findSameNameCollisionNames()`で計算済みの同名衝突集合。 */
   sameNameCollisionNames: ReadonlySet<string>;
   fileDateFormatted: string | undefined;
+  /** 利用者の正式表記の解決(表示ファイル名用、ADR-0034)。省略時は保存名で作る */
+  resolveOfficialName?: OfficialNameResolver;
   savedOcrResult: string;
   pageResults: RawPageOcrResult[];
   ocrExcerpt: string;
@@ -833,12 +838,16 @@ export async function applyOcrCompletionTransaction(input: {
           // マージ後の最終メタから生成する規約はメンバー単位でも同様)。
           const buildMemberDisplayFileName = (fields: {
             documentType: string;
+            customerId?: string | null;
             customerName: string;
+            customerConfirmed?: boolean;
             officeName: string;
           }) =>
             generateDisplayFileName({
               documentType: fields.documentType,
-              customerName: fields.customerName,
+              customerName:
+                input.resolveOfficialName?.(fields.customerId, fields.customerName, fields.customerConfirmed) ??
+                fields.customerName,
               officeName: fields.officeName,
               fileDate: fileDateFormatted,
             });

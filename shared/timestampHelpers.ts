@@ -29,3 +29,17 @@ export function timestampToDateString(
   const d = String(date.getDate()).padStart(2, '0');
   return `${y}/${m}/${d}`;
 }
+
+const JST_DATE_FORMAT = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Tokyo',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+/** Firestore Timestamp(またはduck-type)を日本時間の YYYY-MM-DD にする。解釈できなければ undefined */
+export function formatFileDateJst(ts: TimestampLike | null | undefined): string | undefined {
+  if (!ts || typeof ts.seconds !== 'number' || !Number.isFinite(ts.seconds)) return undefined;
+  const date = typeof ts.toDate === 'function' ? ts.toDate() : new Date(ts.seconds * 1000);
+  return JST_DATE_FORMAT.format(date);
+}

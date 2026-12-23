@@ -34,6 +34,12 @@ describe('buildOfficialNameResolver', () => {
     expect(resolve('c2', '高橋一郎')).toBeUndefined()
   })
 
+  it('未確定の同姓同名は、IDがあっても返さない(同名が1人なら返す)', () => {
+    expect(resolve('c1', '高橋一郎', false)).toBeUndefined()
+    expect(resolve('c1', '高橋一郎', true)).toBe('髙橋一郎')
+    expect(resolve('a', '沢村恵', false)).toBe('澤村惠')
+  })
+
   it('正式表記が未設定・空なら返さない', () => {
     expect(resolve('b', '田中太郎')).toBeUndefined()
     expect(buildOfficialNameResolver([{ id: 'x', name: '山田', officialName: '' }])('x', '山田')).toBeUndefined()

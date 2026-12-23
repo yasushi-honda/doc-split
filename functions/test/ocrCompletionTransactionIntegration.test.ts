@@ -17,6 +17,7 @@ import './helpers/initFirestoreEmulator';
 import { expect } from 'chai';
 import * as admin from 'firebase-admin';
 import { cleanupCollections } from './helpers/cleanupEmulator';
+import { buildOfficialNameResolver } from '../../shared/customerOfficialName';
 import { applyOcrCompletionTransaction, OCR_TX_RETRY_ATTEMPTS } from '../src/ocr/ocrProcessor';
 import { OcrRunSupersededError } from '../src/ocr/ocrRunGuard';
 import { buildOcrExtractionUpdatePayload } from '../src/ocr/ocrUpdatePayloadBuilder';
@@ -156,6 +157,40 @@ async function seedProcessingDoc(
 describe('applyOcrCompletionTransaction (複数顧客FAX複製機能 AC-b/AC-c)', () => {
   beforeEach(async () => {
     await cleanupCollections(db, COLLECTIONS_TO_CLEAN);
+  });
+
+  it('正式表記は各メンバーのファイル名にだけ使い、利用者名と割り当ては変わらない(ADR-0034)', async () => {
+    const docId = 'orig-doc-official';
+    const docRef = await seedProcessingDoc(docId);
+    const customerResult = twoExactCandidatesResult();
+
+    await applyOcrCompletionTransaction({
+      db,
+      docRef,
+      docId,
+      ownershipExpectation: OWNERSHIP,
+      extractionFields: buildExtractionFields(customerResult),
+      customerCandidates: customerResult.candidates,
+      sameNameCollisionNames: new Set(),
+      resolveOfficialName: buildOfficialNameResolver([{ id: 'cust-b', name: '田中花子', officialName: '田中華子' }]),
+      fileDateFormatted: dateResult.formattedDate ?? undefined,
+      savedOcrResult: 'raw ocr text',
+      pageResults,
+      ocrExcerpt: 'excerpt',
+      faxDuplicationEnabled: true,
+      multiCustomerDetectionEnabled: false,
+      tokenCounts: { inputTokens: 10, outputTokens: 5, thinkingTokens: 0, pagesProcessed: 1 },
+      summaryProviderL1: 'none' as const,
+      summaryAutoEnabled: false,
+      ocrResultLength: 'raw ocr text'.length,
+    });
+
+    const docs = (await db.collection('documents').get()).docs.map((d) => d.data());
+    const taro = docs.find((d) => d.customerId === 'cust-a')!;
+    const hanako = docs.find((d) => d.customerId === 'cust-b')!;
+    expect(taro.displayFileName).to.include('田中太郎');
+    expect(hanako.customerName).to.equal('田中花子');
+    expect(hanako.displayFileName).to.include('田中華子');
   });
 
   it('AC-b: flag ON + exact候補2件(customerId重複排除後) → 元doc含め2件生成され、共通distributionId・各customerId・各detail/mainを持つ', async () => {
