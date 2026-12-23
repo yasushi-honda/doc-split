@@ -170,3 +170,16 @@ test('正式表記の設定済み件数は、空欄と文字列以外を数え�
   );
   assert.equal(r.customers.officialNameSet, 1);
 });
+
+test('フリガナが空の利用者を数える(空白だけ・文字列以外を含む)', () => {
+  const r = auditCustomerOfficialName(
+    [
+      { id: 'a', name: '甲', furigana: 'コウ' },
+      { id: 'b', name: '乙', furigana: '　' },
+      { id: 'c', name: '丙' },
+      { id: 'd', name: '丁', furigana: 1 },
+    ],
+    [],
+  );
+  assert.equal(r.customers.furiganaEmpty, 3);
+});

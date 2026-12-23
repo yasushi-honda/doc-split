@@ -353,6 +353,8 @@ export function CsvImportModal({ type, isOpen, onClose, onImport, existingRecord
       if (type === 'customer' && isKaipokeHeader(Object.keys(rows[0]!))) {
         setError('これはカイポケから出力したCSVです。この画面では取り込めません。下の「カイポケから取り込む」を使ってください')
         setKaipokeFile(true)
+        // ここでは取り込めないので、取り込んだ場合の文字の注意は出さない
+        setTextWarning(null)
         setPreviewData([])
         return
       }

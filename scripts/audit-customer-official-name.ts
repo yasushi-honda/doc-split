@@ -18,7 +18,7 @@ const db = admin.firestore();
 
 async function main(): Promise<void> {
   const [masters, documents, drive, features] = await Promise.all([
-    db.collection('masters/customers/items').select('name', 'aliases', 'officialName').get(),
+    db.collection('masters/customers/items').select('name', 'aliases', 'officialName', 'furigana').get(),
     db.collection('documents').select('customerId', 'customerName', 'careManager', 'driveFileId').get(),
     db.doc('settings/drive').get(),
     db.doc('settings/features').get(),
