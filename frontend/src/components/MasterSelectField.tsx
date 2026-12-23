@@ -26,6 +26,7 @@ import { cn } from '@/lib/utils';
 import { getDisplayName } from '@/utils/displayName';
 import { masterCandidateFilter } from '@/lib/masterCandidateFilter';
 import { formatCustomerNameForDisplay } from '@/lib/documentUtils';
+import { buildOfficialNameResolver } from '@shared/customerOfficialName';
 import { RegisterNewMasterModal, type MasterType, type RegisteredMasterInfo } from './RegisterNewMasterModal';
 
 // ============================================
@@ -106,11 +107,9 @@ export function MasterSelectField({
   const otherItems = items.filter(item => !suggestedIds.has(item.id));
 
   // 閉じた状態の表示: 本人を特定できるときだけ正式表記にする
-  const sameName = [...(suggestedItems ?? []), ...items].filter(item => item.name === value);
-  const selected =
-    sameName.find(item => item.id === selectedId) ??
-    (new Set(sameName.map(item => item.id)).size === 1 ? sameName[0] : undefined);
-  const valueLabel = selected?.officialName ?? value;
+  // (候補欄と一覧の両方にある利用者は、一覧の1件として数える)
+  const masters = new Map([...(suggestedItems ?? []), ...items].map(item => [item.id, item]));
+  const valueLabel = buildOfficialNameResolver([...masters.values()])(selectedId, value) ?? value;
 
   // 候補アイテムをレンダリング
   const renderItem = (item: MasterItem, showScore?: boolean) => {

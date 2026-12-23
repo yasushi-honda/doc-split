@@ -16,7 +16,12 @@ import {
   FIELD_WEIGHTS,
   type TokenField,
 } from '../utils/tokenizer';
-import { buildQueryAliases, loadOfficialNameMasters, type QueryWordAlias } from './officialNameQuery';
+import {
+  buildQueryAliases,
+  loadOfficialNameMasters,
+  type OfficialNameMaster,
+  type QueryWordAlias,
+} from './officialNameQuery';
 import {
   compareSearchResults,
   safeToMillis,
@@ -223,7 +228,11 @@ async function addAliasCandidates(
   requiredWordIndices: number[],
   groupIndexByWord: number[]
 ): Promise<MatchCandidate[]> {
-  const tokenIds = [...new Set(aliases.flatMap((a) => a.lookupTokens.map(generateTokenId)))];
+  // 1文字の語は候補を引かない(他の語で集めた候補の照合にだけ読み替えを使う)
+  const required = new Set(requiredWordIndices);
+  const tokenIds = [
+    ...new Set(aliases.flatMap((a, i) => (required.has(i) ? a.lookupTokens.map(generateTokenId) : []))),
+  ];
   if (tokenIds.length === 0) return base;
   const snapshots = await db.getAll(...tokenIds.map((id) => db.collection('search_index').doc(id)));
   const postingsByToken = new Map<string, string[]>();
@@ -240,6 +249,7 @@ async function addAliasCandidates(
   // docId → 読み替えで満たせる語と、当たったトークン
   const hits = new Map<string, { words: Set<number>; tokenIds: Set<string> }>();
   aliases.forEach((alias, wordIndex) => {
+    if (!required.has(wordIndex)) return;
     for (const tokenId of alias.lookupTokens.map(generateTokenId)) {
       for (const docId of postingsByToken.get(tokenId) ?? []) {
         const hit = hits.get(docId) ?? { words: new Set<number>(), tokenIds: new Set<string>() };
@@ -603,13 +613,14 @@ export const searchDocuments = onCall<SearchRequest>(
     let aliases: QueryWordAlias[] = [];
     let aliasLoadFailed = false;
     if (useExactMatch) {
+      let masters: OfficialNameMaster[] = [];
       try {
-        const masters = await loadOfficialNameMasters(request.data.noCache === true);
-        aliases = buildQueryAliases(queryWords.map((w) => w.matchText), masters);
+        masters = await loadOfficialNameMasters(request.data.noCache === true);
       } catch (error) {
         aliasLoadFailed = true;
-        console.warn('[searchDocuments] official name load failed', { queryLength: query.length, error: String(error) });
+        console.error('[searchDocuments] official name load failed', { queryLength: query.length, error: String(error) });
       }
+      aliases = buildQueryAliases(queryWords.map((w) => w.matchText), masters);
     }
     const remember = (result: SearchResult): void => {
       if (!aliasLoadFailed) setCache(cacheKey, result);
@@ -668,7 +679,15 @@ export const searchDocuments = onCall<SearchRequest>(
     }
     // 読み替えの候補しか無く、完全一致も無かった場合(緩い一致の対象は元の候補だけ)
     if (filteredDocs.length === 0) {
-      const result: SearchResult = { documents: [], total: 0, hasMore: false };
+      // 読み替えの候補を一部しか確認していないときは「該当なし」と断定しない
+      const result: SearchResult = {
+        documents: [],
+        total: 0,
+        hasMore: false,
+        matchMode: 'fuzzy',
+        scanComplete: exactScanComplete,
+        resultSetId: computeResultSetId([]),
+      };
       remember(result);
       return result;
     }

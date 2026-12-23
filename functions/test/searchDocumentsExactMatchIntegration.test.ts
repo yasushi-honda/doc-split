@@ -19,7 +19,8 @@ import { expect } from 'chai';
 import * as admin from 'firebase-admin';
 import functionsTest from 'firebase-functions-test';
 import { searchDocuments, invalidateSearchCache, scanForExactMatches } from '../src/search/searchDocuments';
-import { invalidateOfficialNameCache } from '../src/search/officialNameQuery';
+import * as officialNameQuery from '../src/search/officialNameQuery';
+const { invalidateOfficialNameCache } = officialNameQuery;
 import { processSearchIndexTrigger } from '../src/search/searchIndexer';
 import { cleanupCollections } from './helpers/cleanupEmulator';
 
@@ -486,7 +487,41 @@ describe('searchDocuments 完全一致優先 (contract: 2)', () => {
 
     it('旧字体の語と事業所名のANDが効く', async () => {
       expect(ids(await search('澤村 北事業所', { contract: 2 }))).to.deep.equal(['a1']);
-      expect((await search('澤村 南事業所', { contract: 2 })).matchMode).to.not.equal('exact');
+      const none = await search('澤村 南事業所', { contract: 2 });
+      // 読み替えの候補は緩い一致に混ざらない
+      expect(ids(none)).to.deep.equal([]);
+      expect(none.total).to.equal(0);
+      expect(none.scanComplete).to.equal(true);
+    });
+
+    it('名前の一部が同じ別人は混ざらない', async () => {
+      await seedIndexed('other', { customerName: '沢村恵子' });
+
+      expect(ids(await search('澤村惠', { contract: 2 }))).to.deep.equal(['a1']);
+      expect(ids(await search('澤村', { contract: 2 }))).to.deep.equal(['a1']);
+    });
+
+    it('姓と名が1文字ずつの利用者も、旧字体で当たる', async () => {
+      await seedMaster('cust-h', '林 恵', '林 惠');
+      await seedIndexed('h1', { customerId: 'cust-h', customerName: '林 恵' });
+
+      expect(ids(await search('林惠', { contract: 2 }))).to.deep.equal(['h1']);
+    });
+
+    it('マスターを読めないときは今の検索のまま続け、その結果はキャッシュしない', async () => {
+      const original = officialNameQuery.loadOfficialNameMasters;
+      const mutable = officialNameQuery as { loadOfficialNameMasters: typeof original };
+      mutable.loadOfficialNameMasters = async () => {
+        throw new Error('unavailable');
+      };
+      try {
+        expect(ids(await search('沢村', { contract: 2 }))).to.deep.equal(['a1']);
+        expect((await search('澤村', { contract: 2 })).total).to.equal(0);
+      } finally {
+        mutable.loadOfficialNameMasters = original;
+      }
+
+      expect(ids(await search('澤村', { contract: 2 }))).to.deep.equal(['a1']);
     });
 
     it('正式表記は利用者名にだけ効く(同じ文字列の事業所は読み替えない)', async () => {

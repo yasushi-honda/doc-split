@@ -63,8 +63,7 @@ function getFieldInfo(
       }))
       return {
         fieldLabel: '利用者名',
-        currentValue:
-          resolveOfficialName?.(document.customerId, document.customerName) ?? (document.customerName || '未判定'),
+        currentValue: document.customerName || '未判定',
         ocrField: extraction?.customer,
         matchType: details?.customerMatchType ?? extraction?.customer?.matchType,
         score: scores?.customerName ?? extraction?.customer?.confidence,

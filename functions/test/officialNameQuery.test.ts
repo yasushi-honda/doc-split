@@ -21,6 +21,12 @@ describe('buildQueryAliases', () => {
     expect(aliasOf('村').lookupTokens).to.deep.equal([]);
   });
 
+  it('姓と名が1文字ずつの空白区切りでも、索引にある2文字断片を引く', () => {
+    const [alias] = buildQueryAliases([normalizeForMatch('林惠')], [{ name: '林 恵', officialName: '林 惠' }]);
+
+    expect(alias!.lookupTokens).to.include('林恵');
+  });
+
   it('どちらにも含まれない語は読み替えない', () => {
     expect(aliasOf('田中').nameKeys.size).to.equal(0);
   });

@@ -32,6 +32,23 @@ describe('MasterSelectField の正式表記', () => {
     expect(trigger().textContent).toContain('高橋一郎')
   })
 
+  it('selectedIdのマスターが無ければ、同名が1人でも保存名のまま', () => {
+    render(<MasterSelectField type="customer" value="沢村恵" selectedId="deleted" items={items} onChange={vi.fn()} />)
+    expect(trigger().textContent).not.toContain('澤村惠')
+  })
+
+  it('空白の有無が違っても本人の正式表記を出す', () => {
+    render(<MasterSelectField type="customer" value="沢村 恵" selectedId="a" items={items} onChange={vi.fn()} />)
+    expect(trigger().textContent).toContain('澤村惠')
+  })
+
+  it.each(['沢村', '澤村'])('入力「%s」で正式表記の候補が残る', (text) => {
+    render(<MasterSelectField type="customer" value="" items={items} onChange={vi.fn()} />)
+    fireEvent.click(trigger())
+    fireEvent.change(screen.getByPlaceholderText('利用者を検索...'), { target: { value: text } })
+    expect(screen.queryByText('澤村惠')).not.toBeNull()
+  })
+
   it('選んだときonChangeに渡す値は保存名(name)のまま', () => {
     const onChange = vi.fn()
     render(<MasterSelectField type="customer" value="" items={items} onChange={onChange} />)

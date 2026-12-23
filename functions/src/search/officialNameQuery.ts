@@ -31,11 +31,19 @@ export function invalidateOfficialNameCache(): void {
 /** 正式表記を持つ利用者だけを読む。失敗は呼出元へ投げる(失敗結果はキャッシュしない) */
 export async function loadOfficialNameMasters(bypassCache: boolean): Promise<OfficialNameMaster[]> {
   if (!bypassCache && cache && Date.now() <= cache.expiresAt) return cache.masters;
-  const snapshot = await getFirestore()
-    .collection('masters/customers/items')
-    .where('officialName', '>', '')
-    .select('name', 'officialName')
-    .get();
+  let snapshot: FirebaseFirestore.QuerySnapshot;
+  try {
+    snapshot = await getFirestore()
+      .collection('masters/customers/items')
+      .where('officialName', '>', '')
+      .select('name', 'officialName')
+      .get();
+  } catch (error) {
+    // 直前に読めた一覧があれば、読み替えを止めずにそれを使う
+    if (!cache) throw error;
+    console.error('[searchDocuments] official name reload failed, using previous list', { error: String(error) });
+    return cache.masters;
+  }
   const masters = snapshot.docs
     .map((d) => d.data())
     .filter((d): d is OfficialNameMaster => typeof d.name === 'string' && typeof d.officialName === 'string');
@@ -55,11 +63,11 @@ export function buildQueryAliases(
   }));
   return matchTexts.map((text) => {
     const hits = normalized.filter((m) => m.name && m.official.includes(text) && !m.name.includes(text));
+    // 索引の2文字断片は空白を除いて作られる。「林 恵」は語ごとでは1文字ずつになり何も引けないため、詰めた形も引く
+    const tokensOf = (value: string) => tokenizeQueryWordsForMatch(value).flatMap((w) => w.lookupTokens);
     return {
       nameKeys: new Set(hits.map((m) => m.name)),
-      lookupTokens: [
-        ...new Set(hits.flatMap((m) => tokenizeQueryWordsForMatch(m.raw).flatMap((w) => w.lookupTokens))),
-      ],
+      lookupTokens: [...new Set(hits.flatMap((m) => [...tokensOf(m.raw), ...tokensOf(m.raw.replace(/\s+/g, ''))]))],
     };
   });
 }

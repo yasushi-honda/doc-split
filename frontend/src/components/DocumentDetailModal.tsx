@@ -1606,7 +1606,7 @@ export function DocumentDetailModal({ documentId, open, onOpenChange }: Document
                     <ul className="mt-1 space-y-0.5 text-xs text-yellow-700">
                       {collidingMasters.map((c) => (
                         <li key={c.id}>
-                          {c.name}（{c.furigana || 'フリガナ未登録'} / 担当: {c.careManagerName || '未設定'}）
+                          {c.officialName ?? c.name}（{c.furigana || 'フリガナ未登録'} / 担当: {c.careManagerName || '未設定'}）
                         </li>
                       ))}
                     </ul>

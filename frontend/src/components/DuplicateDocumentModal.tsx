@@ -24,6 +24,7 @@ import {
 } from '@/components/ui/dialog'
 import { MasterSelectField, type MasterItem } from '@/components/MasterSelectField'
 import { useCustomerMasters } from '@/hooks/useDocuments'
+import { buildOfficialNameResolver } from '@shared/customerOfficialName'
 import { useDuplicateDocument } from '@/hooks/useDuplicateDocument'
 import { getCallableErrorCode, getCallableErrorMessage } from '@/lib/callFunction'
 import { getDisplayName } from '@/utils/displayName'
@@ -189,9 +190,8 @@ export function DuplicateDocumentModal({ document, open, onOpenChange }: Duplica
           <DialogDescription>
             このFAXを、ほかの利用者の分の書類として複製します。元の書類は今の利用者（
             {getDisplayName(
-              masterById.get(document.customerId ?? '')?.name === document.customerName
-                ? masterById.get(document.customerId ?? '')?.officialName ?? document.customerName
-                : document.customerName
+              buildOfficialNameResolver(customerMasters ?? [])(document.customerId, document.customerName) ??
+                document.customerName
             )}）のままです。
           </DialogDescription>
         </DialogHeader>
