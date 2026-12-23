@@ -4,7 +4,9 @@
  *
  * 対象は、正式表記が未設定で、旧字体の別表記が1つに定まる利用者だけ。name・別表記は変えない。
  * 既定はdry-run。--execute には --expected-count が必須(件数が違えば1件も書かずに中断)。
- * 戻すときは、SET行の利用者の officialName を削除する(実行前は未設定)。
+ * 戻すときは、SET行の利用者のうち、今の更新時刻がSET行の updateTime と同じものだけ officialName を削除する
+ * (実行前は未設定。時刻が違えば後から直されているので残す)。
+ * 学習で追加された別表記(aliasLearningLogs)と読めない字は根拠にしない。書込みは dev と kanameone だけ。
  * ログは公開CIに出るため、利用者IDと件数だけを出す。
  *
  * 実行は Run Operations Script(GitHub Actions)から。
@@ -33,6 +35,13 @@ if (execute && (expectedCount === undefined || !Number.isInteger(expectedCount) 
   process.exit(1);
 }
 
+// cocoroは閲覧のみで残しているため書き込まない
+const WRITABLE_PROJECTS = ['doc-split-dev', 'docsplit-kanameone'];
+if (execute && !WRITABLE_PROJECTS.includes(projectId)) {
+  console.error(`--execute は ${WRITABLE_PROJECTS.join(' / ')} だけで実行できます`);
+  process.exit(1);
+}
+
 admin.initializeApp({ projectId });
 const db = admin.firestore();
 
@@ -42,10 +51,17 @@ async function main(): Promise<void> {
 
   const snapshot = await db.collection('masters/customers/items').select('name', 'aliases', 'officialName').get();
   const byId = new Map(snapshot.docs.map((d) => [d.id, d]));
-  const { targets, ambiguous } = planOfficialNamesFromAliases(
-    snapshot.docs.map((d) => ({ id: d.id, ...d.data() }))
+  const logs = await db.collection('aliasLearningLogs').where('masterType', '==', 'customer').get();
+  const learned = new Map<string, Set<string>>();
+  for (const log of logs.docs) {
+    const masterId = String(log.get('masterId'));
+    learned.set(masterId, (learned.get(masterId) ?? new Set<string>()).add(String(log.get('alias')).trim()));
+  }
+  const { targets, ambiguous, learnedOnly } = planOfficialNamesFromAliases(
+    snapshot.docs.map((d) => ({ id: d.id, ...d.data() })),
+    learned
   );
-  const counts: AliasCounts = { target: targets.length, ambiguous, updated: 0, conflict: 0 };
+  const counts: AliasCounts = { target: targets.length, ambiguous, learnedOnly, updated: 0, conflict: 0 };
   assertExpectedCount(targets.length, expectedCount);
 
   for (const target of targets) {
@@ -55,27 +71,31 @@ async function main(): Promise<void> {
     }
     const doc = byId.get(target.id)!;
     try {
-      // 読んだ後に編集された利用者は、上書きしない
-      await doc.ref.update({ officialName: target.officialName }, { lastUpdateTime: doc.updateTime });
+      // 読んだ後に編集・削除された利用者は飛ばす
+      const result = await doc.ref.update(
+        { officialName: target.officialName },
+        { lastUpdateTime: doc.updateTime }
+      );
+      console.log(formatPlanLine('SET', target.id, result.writeTime.toDate().toISOString()));
+      counts.updated++;
     } catch (error) {
-      if ((error as { code?: number }).code !== 9) throw error; // 9 = FAILED_PRECONDITION
-      console.log(formatPlanLine('CONFLICT', target.id));
+      const code = (error as { code?: number }).code;
+      if (code !== 9 && code !== 5) throw error; // 9 = FAILED_PRECONDITION, 5 = NOT_FOUND
+      console.log(formatPlanLine('SKIP', target.id));
       counts.conflict++;
-      continue;
     }
-    console.log(formatPlanLine('SET', target.id));
-    counts.updated++;
   }
 
   console.log('\n--- 結果 ---');
   for (const line of formatAliasSummary(counts, !execute)) console.log(line);
 }
 
+// process.exit は未出力のログを捨てることがあるため、接続を閉じて自然に終わる
 main()
-  .then(() => process.exit(0))
   .catch((error) => {
     // 例外の本文には書込み値が含まれうるため、種別と件数不一致の説明だけを出す
     const e = error as { name?: string; code?: unknown; message?: string };
     console.error(e.name === 'ExpectedCountMismatchError' ? e.message : `失敗: ${e.name} code=${String(e.code)}`);
-    process.exit(1);
-  });
+    process.exitCode = 1;
+  })
+  .finally(() => db.terminate());

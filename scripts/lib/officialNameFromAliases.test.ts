@@ -35,11 +35,24 @@ test('別人の表記・空白だけの違い・別表記なし・非文字列�
   }
 });
 
+test('学習で追加された別表記は根拠にしない', () => {
+  const plan = planOfficialNamesFromAliases(
+    [{ id: 'a', name: '沢村恵', aliases: ['澤村恵'] }],
+    new Map([['a', new Set(['澤村恵'])]])
+  );
+  assert.deepEqual(plan.targets, []);
+  assert.equal(plan.learnedOnly, 1);
+});
+
+test('読めない字を含む別表記は書かない', () => {
+  assert.deepEqual(one({ name: '沢村\uFFFD', aliases: ['澤村\uFFFD'] }), []);
+});
+
 test('出力は利用者IDと件数だけで、氏名を含まない', () => {
   const lines = [
     formatPlanLine('SET', 'cust-1'),
-    ...formatAliasSummary({ target: 2, ambiguous: 1, updated: 0, conflict: 0 }, true),
-    ...formatAliasSummary({ target: 2, ambiguous: 0, updated: 1, conflict: 1 }, false),
+    ...formatAliasSummary({ target: 2, ambiguous: 1, learnedOnly: 0, updated: 0, conflict: 0 }, true),
+    ...formatAliasSummary({ target: 2, ambiguous: 0, learnedOnly: 2, updated: 1, conflict: 1 }, false),
   ].join('\n');
   assert.ok(lines.includes('cust-1'));
   assert.ok(lines.includes('対象: 2件'));
