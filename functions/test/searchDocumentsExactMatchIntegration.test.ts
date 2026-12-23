@@ -501,6 +501,17 @@ describe('searchDocuments 完全一致優先 (contract: 2)', () => {
       expect(ids(await search('澤村', { contract: 2 }))).to.deep.equal(['a1']);
     });
 
+    it('同姓同名は、正式表記を持つ方の書類だけが旧字体で当たる', async () => {
+      await seedMaster('cust-t1', '高橋一郎', '髙橋一郎');
+      await seedMaster('cust-t2', '高橋一郎');
+      await seedIndexed('t1', { customerId: 'cust-t1', customerName: '高橋一郎' });
+      await seedIndexed('t2', { customerId: 'cust-t2', customerName: '高橋一郎' });
+      await seedIndexed('t-noid', { customerName: '高橋一郎' });
+
+      expect(ids(await search('髙橋', { contract: 2 }))).to.deep.equal(['t1']);
+      expect(ids(await search('高橋', { contract: 2 }))).to.deep.equal(['t-noid', 't1', 't2']);
+    });
+
     it('姓と名が1文字ずつの利用者も、旧字体で当たる', async () => {
       await seedMaster('cust-h', '林 恵', '林 惠');
       await seedIndexed('h1', { customerId: 'cust-h', customerName: '林 恵' });

@@ -19,9 +19,9 @@ import {
 import {
   buildQueryAliases,
   loadOfficialNameMasters,
-  type OfficialNameMaster,
   type QueryWordAlias,
 } from './officialNameQuery';
+import type { OfficialNameSource } from '../../../shared/customerOfficialName';
 import {
   compareSearchResults,
   safeToMillis,
@@ -433,11 +433,13 @@ export async function scanForExactMatches(
       const fields = [data.customerName, data.officeName, data.documentType, data.fileName].map((v) =>
         normalizeForMatch(typeof v === 'string' ? v : '')
       );
-      // 語は、いずれかの項目に含まれるか、利用者名が読み替え先(ADR-0034)なら一致
-      const customerKey = fields[0]!;
-      if (!matchTexts.every((text, w) => fields.some((f) => f.includes(text)) || aliases[w]?.nameKeys.has(customerKey))) {
-        continue;
-      }
+      // 語は、いずれかの項目に含まれるか、利用者の正式表記への読み替え(ADR-0034)で一致
+      const customerId = typeof data.customerId === 'string' ? data.customerId : undefined;
+      const customerName = typeof data.customerName === 'string' ? data.customerName : '';
+      const matched = matchTexts.every(
+        (text, w) => fields.some((f) => f.includes(text)) || aliases[w]?.matches(customerId, customerName)
+      );
+      if (!matched) continue;
 
       matches.push({
         docId: chunk[i]!.docId,
@@ -613,9 +615,11 @@ export const searchDocuments = onCall<SearchRequest>(
     let aliases: QueryWordAlias[] = [];
     let aliasLoadFailed = false;
     if (useExactMatch) {
-      let masters: OfficialNameMaster[] = [];
+      let masters: OfficialNameSource[] = [];
       try {
-        masters = await loadOfficialNameMasters(request.data.noCache === true);
+        const loaded = await loadOfficialNameMasters(request.data.noCache === true);
+        masters = loaded.masters;
+        aliasLoadFailed = loaded.stale;
       } catch (error) {
         aliasLoadFailed = true;
         console.error('[searchDocuments] official name load failed', { queryLength: query.length, error: String(error) });
