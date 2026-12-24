@@ -117,6 +117,13 @@ describe('Driveの利用者フォルダ名と一時停止 (ADR-0034 PR4)', () =>
     expect((await docData()).driveExportError).to.equal('元の理由');
   });
 
+  it('出力権を取った後に停止が入った再試行は、元のerrorを失わず完走する', async () => {
+    await seed({ features: PAUSED, doc: { driveExportStatus: 'exporting' } });
+    const fake = makeFakeDrive();
+    await exportDocument('d1', RUN_ID, { ...fake, pauseCheckedAtClaim: true });
+    expect((await docData()).driveExportStatus).to.equal('exported');
+  });
+
   it('停止中の定期リトライは何もしない', async () => {
     await seed({ features: PAUSED, doc: { driveExportStatus: 'error', driveExportError: '元の理由' } });
     const result = await sweepStuckDriveExports(db, makeFakeDrive());

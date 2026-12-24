@@ -68,6 +68,11 @@ export interface ExportDocumentDeps {
    * セカンドオピニオン指摘、スコープ外拡張を避けるため今回は据え置き)。
    */
   firestore: admin.firestore.Firestore;
+  /**
+   * 再試行は出力権を取るtransaction(executeDriveExport)で停止を確認済み。その後に停止が入っても
+   * 完走させる(停止側は実行中の処理を10分待つ)。途中で断ると元のerrorが失われるため
+   */
+  pauseCheckedAtClaim?: boolean;
 }
 
 async function defaultDownloadFile(fileUrl: string): Promise<Buffer> {
@@ -345,7 +350,7 @@ export async function exportDocument(
   }
   const doc = docSnap.data() as Document;
 
-  if (await isDriveExportPaused(firestore)) {
+  if (!deps.pauseCheckedAtClaim && (await isDriveExportPaused(firestore))) {
     throw new DriveExportPausedError();
   }
 

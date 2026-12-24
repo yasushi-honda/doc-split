@@ -8,6 +8,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import React from 'react'
 
 const mockGetDocs = vi.fn()
+const mockGetDoc = vi.fn()
 const mockUpdateDoc = vi.fn()
 const mockSetDoc = vi.fn()
 
@@ -18,6 +19,7 @@ vi.mock('firebase/firestore', async () => {
     doc: vi.fn(() => ({ id: 'mock-doc-ref' })),
     collection: vi.fn(() => ({})),
     getDocs: (...a: unknown[]) => mockGetDocs(...a),
+    getDoc: (...a: unknown[]) => mockGetDoc(...a),
     updateDoc: (...a: unknown[]) => mockUpdateDoc(...a),
     setDoc: (...a: unknown[]) => mockSetDoc(...a),
     deleteField: () => 'DELETE',
@@ -54,6 +56,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mockGetDocs.mockResolvedValue(snapshotOf([existing]))
   mockUpdateDoc.mockResolvedValue(undefined)
+  mockGetDoc.mockResolvedValue({ data: () => existing.data })
   mockSetDoc.mockResolvedValue(undefined)
 })
 
@@ -165,7 +168,7 @@ describe('CSV取込の照合', () => {
 describe('Driveの利用者フォルダ名(driveFolderName、ADR-0034 PR4)', () => {
   const base = { id: 'cust-1', furigana: 'サワムラメグミ', isDuplicate: false }
 
-  async function update(extra: { name: string; nameChanged?: boolean }) {
+  async function update(extra: { name: string }) {
     const { result } = renderHook(() => useUpdateCustomer(), { wrapper })
     await act(async () => {
       await result.current.mutateAsync({ ...base, ...extra })
@@ -174,7 +177,7 @@ describe('Driveの利用者フォルダ名(driveFolderName、ADR-0034 PR4)', () 
   }
 
   it('名前を変えた保存では消す', async () => {
-    expect((await update({ name: '沢村花', nameChanged: true })).driveFolderName).toBe('DELETE')
+    expect((await update({ name: '沢村花' })).driveFolderName).toBe('DELETE')
   })
 
   it('名前を変えない保存では送らない', async () => {

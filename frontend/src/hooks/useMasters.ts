@@ -255,7 +255,6 @@ interface UpdateCustomerParams {
   notes?: string
   isContractEnded?: boolean
   officialNameUpdate?: OfficialNameUpdate // 未指定・keepは正式表記を変えない
-  nameChanged?: boolean // 名前を変える保存。Driveのフォルダ名(driveFolderName)を引き継がない
 }
 
 async function updateCustomer(params: UpdateCustomerParams): Promise<void> {
@@ -282,8 +281,10 @@ async function updateCustomer(params: UpdateCustomerParams): Promise<void> {
   } else if (params.officialNameUpdate?.type === 'clear') {
     data.officialName = deleteField()
   }
-  // 改姓・誤字修正の後は、新しい名前のフォルダへ出力する(ADR-0034)
-  if (params.nameChanged) {
+  // 改姓・誤字修正の後は、新しい名前のフォルダへ出力する(ADR-0034)。
+  // 編集画面を開いた時点ではなく、今の保存値と比べる
+  const current = (await getDoc(docRef)).data()?.name
+  if (current !== undefined && current !== data.name) {
     data.driveFolderName = deleteField()
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

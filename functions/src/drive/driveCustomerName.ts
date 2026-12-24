@@ -9,3 +9,15 @@ export function resolveDriveCustomerName(
   const folderName = typeof master?.driveFolderName === 'string' ? master.driveFolderName.trim() : '';
   return folderName || documentCustomerName;
 }
+
+/**
+ * 統合計画の照合(snapshot hash)に使う値。書類の利用者名とフォルダ用の氏名のどちらが変わっても
+ * 不一致になるようにする。driveFolderNameが無い利用者は書類の利用者名のまま(従来の値と同じ)。
+ */
+export function snapshotCustomerName(
+  documentCustomerName: string,
+  master: { driveFolderName?: unknown } | undefined
+): string {
+  const folderName = resolveDriveCustomerName(documentCustomerName, master);
+  return folderName === documentCustomerName ? documentCustomerName : `${documentCustomerName}\n${folderName}`;
+}

@@ -214,7 +214,7 @@ export async function executeDriveExport(
   }
 
   try {
-    await exportDocument(docId, runId, exportDeps);
+    await exportDocument(docId, runId, { ...exportDeps, pauseCheckedAtClaim: claimFromStatus !== undefined });
     // 成功時のdriveFileId/driveExportedAt/driveExportStatus:'exported'書戻しはexportDocument()の責務
     // (所有権チェック付きtransactionで行われる)
   } catch (error) {
