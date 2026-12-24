@@ -101,6 +101,8 @@ export async function sweepStuckDriveExports(
 ): Promise<SweepResult> {
   // フォルダ名の整理中は、停止前からのerrorを書き換えないよう何もしない(ADR-0034)
   if (await isDriveExportPaused(firestore)) {
+    // 停止が残ったままでも「対象なし」と区別できるようにする
+    console.warn('[driveExportScheduled] driveExportPaused のため何もしません(settings/features)');
     return { requeued: 0, failed: 0, skipped: 0 };
   }
 

@@ -97,6 +97,20 @@ describe('Driveの利用者フォルダ名と一時停止 (ADR-0034 PR4)', () =>
     expect(data.driveExportError).to.include('一時停止');
   });
 
+  it('解除後の定期リトライで出力される', async () => {
+    await seed({ features: PAUSED });
+    await db.doc('documents/d1').update({ driveExportStatus: admin.firestore.FieldValue.delete() });
+    await executeDriveExport(db, 'd1', makeFakeDrive(), undefined);
+    await db.doc('settings/features').set({ driveExport: true });
+    await db.doc('documents/d1').update({ updatedAt: admin.firestore.Timestamp.fromMillis(0) });
+
+    const fake = makeFakeDrive();
+    const result = await sweepStuckDriveExports(db, fake);
+
+    expect(result.requeued).to.equal(1);
+    expect((await docData()).driveExportStatus).to.equal('exported');
+  });
+
   it('停止中は、既存のerrorを状態を変えずに飛ばす', async () => {
     await seed({ features: PAUSED, doc: { driveExportStatus: 'error', driveExportError: '元の理由' } });
     expect(await executeDriveExport(db, 'd1', makeFakeDrive(), 'error')).to.equal(false);

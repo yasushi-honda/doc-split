@@ -62,6 +62,10 @@ function hasExactMatchSubset(members: CustomerRecord[]): boolean {
   return [...nameCounts.values()].some((count) => count > 1);
 }
 
+function hasDriveFolderName(members: CustomerRecord[]): boolean {
+  return members.some((m) => !!m.driveFolderName);
+}
+
 /**
  * グループ内のいずれかのメンバーに`isDuplicate:true`が立っているか判定する(code-review
  * 指摘対応、2026-07-27)。decision-maker指示の原文「同姓同名フラグが明示的になくて、
@@ -72,10 +76,6 @@ function hasExactMatchSubset(members: CustomerRecord[]): boolean {
  * 「衝突警告を確認したうえで別レコードとして意図的に追加した」ことを示す記録であり、
  * このフラグが立っているグループは自動統合せず`findExcludedNotationGroups`で手動確認へ回す。
  */
-function hasDriveFolderName(members: CustomerRecord[]): boolean {
-  return members.some((m) => !!m.driveFolderName);
-}
-
 function hasIsDuplicateFlag(members: CustomerRecord[]): boolean {
   return members.some((m) => m.isDuplicate);
 }
