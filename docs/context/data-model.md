@@ -910,3 +910,7 @@ erDiagram
 ```
 
 </details>
+
+## driveFolderRenameRuns/{runId}/items/{customerId}
+
+利用者フォルダの改名の記録(ADR-0034 PR4)。`scripts/rename-drive-customer-folders.ts`だけが読み書きする(Admin SDK)。フォルダ・ファイルの変更前後の名前とID、`driveFolderName`の変更前後、`status`(pending / applied / reverting / reverted)を持つ。氏名を含むため、ログやartifactには出さない。
