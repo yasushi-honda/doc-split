@@ -234,7 +234,8 @@ async function planOne(
       const source = await ctx.claims.readClaim(db, folder.parentId, folder.oldName);
       const claim = await ctx.claims.readClaim(db, folder.parentId, folder.newName);
       const blocked = (c: typeof claim) => c?.state === 'divergent' || c?.state === 'creating';
-      if (blocked(source) || blocked(claim) || (claim?.state === 'resolved' && claim.folderId !== folder.id)) {
+      const elsewhere = (c: typeof claim) => c?.state === 'resolved' && c.folderId !== folder.id;
+      if (blocked(source) || blocked(claim) || elsewhere(source) || elsewhere(claim)) {
         return { plan: { kind: 'skip', reason: 'claim-conflict' }, idlessDocs: idless.length };
       }
     }
@@ -257,8 +258,14 @@ function ports(ctx: Context, runId: string): RenamePorts {
       }
       return true;
     },
-    async getFolderName(customerId) {
-      return ((await db.doc(`${CUSTOMERS}/${customerId}`).get()).data()?.driveFolderName as string | undefined) || undefined;
+    async getMaster(customerId) {
+      return (await db.doc(`${CUSTOMERS}/${customerId}`).get()).data() ?? {};
+    },
+    async startRevert(customerId) {
+      await db.doc(`${RUNS}/${runId}/items/${customerId}`).update({ status: 'reverting' });
+    },
+    async hasFolderNamed(name) {
+      return (await listCustomerFolders(ctx)).some((f) => f.name === name);
     },
     async getName(id) {
       return (await ctx.drive.files.get({ fileId: id, fields: 'name', supportsAllDrives: true })).data.name ?? null;
@@ -288,14 +295,16 @@ function ports(ctx: Context, runId: string): RenamePorts {
   };
 }
 
-async function acquirePause(runId: string, takeOver: string[]): Promise<void> {
+/** @returns 取得前の停止の値(停止していなければundefined) */
+async function acquirePause(runId: string, takeOver: string[]): Promise<string | undefined> {
   const ref = db.doc(FEATURES);
-  await db.runTransaction(async (tx) => {
+  return db.runTransaction(async (tx) => {
     const current = (await tx.get(ref)).data()?.driveExportPaused;
     if (current && current !== runId && !takeOver.includes(current)) {
       throw new PreconditionError(`別の実行が停止中です: ${String(current)}`);
     }
     tx.set(ref, { driveExportPaused: runId }, { merge: true });
+    return (current as string | undefined) || undefined;
   });
 }
 
@@ -409,6 +418,7 @@ async function execute(ctx: Context): Promise<void> {
           folders: plan.folders,
           files: plan.files,
           folderName: plan.folderName,
+          newFolderName: plan.newFolderName,
         },
         ports(ctx, runId)
       );
@@ -432,8 +442,14 @@ async function rollback(ctx: Context): Promise<void> {
   const pauseId = `rollback-${args.runId}`;
   // 指定の誤りで出力を止めないよう、停止の前に対象を確かめる
   selectForRollback(await loadRecords(args.runId), args.customerIds);
-  await acquirePause(pauseId, [args.runId]);
-  await drain();
+  const inherited = await acquirePause(pauseId, [args.runId]);
+  try {
+    await drain();
+  } catch (error) {
+    // 何も書いていないので、この実行で止めた停止だけは解除する(解除しないと固着書類の回収も止まる)
+    if (!inherited) await releasePause(pauseId);
+    throw error;
+  }
   // 失敗した場合は停止を残す
   await revertRecords(ctx, args.runId, selectForRollback(await loadRecords(args.runId), args.customerIds));
   await releaseIfFinished(args.runId, pauseId);

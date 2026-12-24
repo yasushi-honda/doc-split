@@ -18,10 +18,12 @@ export interface RenameRecord {
   folders: FolderRename[];
   files: FileRename[];
   folderName: { from: string | undefined; to: string | undefined };
+  /** 改名後の利用者フォルダ名。欄だけを設定した利用者の巻き戻しで、後から作られたフォルダを探す */
+  newFolderName?: string;
 }
 
-/** pendingは適用の途中。pendingが残る間は、一時停止を解除しない */
-export type RecordStatus = 'pending' | 'applied' | 'reverted';
+/** pendingは適用の途中、revertingは巻き戻しの途中。どちらかが残る間は、一時停止を解除しない */
+export type RecordStatus = 'pending' | 'applied' | 'reverting' | 'reverted';
 export type StoredRecord = RenameRecord & { status: RecordStatus };
 
 export interface RenamePorts {
@@ -31,8 +33,11 @@ export interface RenamePorts {
   /** 出力と同じ名前で、改名したフォルダだけが見つかるか */
   verify(record: RenameRecord): Promise<boolean>;
   getName(id: string): Promise<string | null>;
-  /** 今のdriveFolderName */
-  getFolderName(customerId: string): Promise<string | undefined>;
+  getMaster(customerId: string): Promise<MasterGuard>;
+  /** 巻き戻しの途中として記録する */
+  startRevert(customerId: string): Promise<void>;
+  /** 利用者の階層のどこかに、この名前のフォルダがあるか */
+  hasFolderNamed(name: string): Promise<boolean>;
   rename(id: string, name: string): Promise<void>;
   /** 親の直下にある同名フォルダのID */
   findFolders(parentId: string, name: string): Promise<string[]>;
@@ -87,7 +92,7 @@ export async function applyCustomer(
 }
 
 export const selectUnfinished = <T extends StoredRecord>(items: readonly T[]): T[] =>
-  items.filter((i) => i.status === 'pending');
+  items.filter((i) => i.status === 'pending' || i.status === 'reverting');
 
 export function selectForRollback<T extends StoredRecord>(items: readonly T[], customerIds?: readonly string[]): T[] {
   if (customerIds?.some((id) => !items.some((i) => i.customerId === id))) throw new RevertError('no-record');
@@ -102,9 +107,16 @@ export async function revertCustomer(record: RenameRecord, ports: RenamePorts): 
     if (name !== folder.oldName && name !== folder.newName) throw new RevertError('unexpected-name');
   }
   const { from, to } = record.folderName;
-  const current = from === to ? from : await ports.getFolderName(record.customerId);
+  const master = await ports.getMaster(record.customerId);
+  const current = master.driveFolderName || undefined;
   // 欄なし(undefined)は、名前の変更で画面が消した場合。Driveは戻し、欄は書かない
-  if (current !== from && current !== to && current !== undefined) throw new RevertError('master-changed');
+  if (from !== to && current !== from && current !== to && current !== undefined) throw new RevertError('master-changed');
+  // 保存名やフリガナが後から変わっていたら、古い欄の値を書き戻さない
+  const unchanged = master.name === record.expected.name && master.furigana === record.expected.furigana;
+  // 欄だけを設定した利用者は、その後の出力で新しいフォルダができていたら戻さない
+  if (record.folders.length === 0 && from !== to && record.newFolderName && (await ports.hasFolderNamed(record.newFolderName))) {
+    throw new RevertError('folder-conflict');
+  }
   for (const folder of record.folders) {
     for (const name of [folder.oldName, folder.newName]) {
       const others = (await ports.findFolders(folder.parentId, name)).filter((id) => id !== folder.id);
@@ -112,6 +124,7 @@ export async function revertCustomer(record: RenameRecord, ports: RenamePorts): 
     }
   }
 
+  await ports.startRevert(record.customerId);
   for (const folder of record.folders) {
     if ((await ports.getName(folder.id)) === folder.newName) await ports.rename(folder.id, folder.oldName);
     await ports.transferClaim(folder.parentId, folder.newName, folder.oldName, folder.id);
@@ -119,8 +132,9 @@ export async function revertCustomer(record: RenameRecord, ports: RenamePorts): 
   for (const file of record.files) {
     if ((await ports.getName(file.id)) === file.newName) await ports.rename(file.id, file.oldName);
   }
-  if (from === to || current !== to) return;
-  if (!(await ports.setFolderName(record.customerId, from, { driveFolderName: to }))) {
+  if (from === to || current !== to || !unchanged) return;
+  const guard = { driveFolderName: to, name: record.expected.name, furigana: record.expected.furigana };
+  if (!(await ports.setFolderName(record.customerId, from, guard))) {
     throw new RevertError('master-changed');
   }
 }

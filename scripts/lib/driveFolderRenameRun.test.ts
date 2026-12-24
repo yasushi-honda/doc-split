@@ -18,7 +18,15 @@ const record: RenameRecord = {
 };
 
 function fake(
-  options: { fail?: string; masterChanged?: boolean; extraFolder?: string; unverified?: boolean; current?: string } = {}
+  options: {
+    fail?: string;
+    masterChanged?: boolean;
+    extraFolder?: string;
+    unverified?: boolean;
+    current?: string;
+    savedName?: string;
+    createdSince?: boolean;
+  } = {}
 ) {
   const names = new Map([['F1', 'サ　沢村恵'], ['f1', 'a_沢村恵.pdf']]);
   const claims: string[] = [];
@@ -27,7 +35,9 @@ function fake(
   const statuses: string[] = [];
   const ports: RenamePorts = {
     saveRecord: async (r) => void saved.push(r),
-    getFolderName: async () => folderName,
+    getMaster: async () => ({ ...record.expected, name: options.savedName ?? record.expected.name, driveFolderName: folderName }),
+    startRevert: async () => void statuses.push('reverting'),
+    hasFolderNamed: async () => !!options.createdSince,
     finishRecord: async (_id, status) => void statuses.push(status),
     verify: async () => !options.unverified,
     getName: async (id) => names.get(id) ?? null,
@@ -100,7 +110,7 @@ test('適用できた記録はapplied、戻した記録はrevertedになる', as
   assert.deepEqual(ok.statuses, ['applied']);
   const ng = fake({ unverified: true });
   assert.equal(await applyCustomer(record, ng.ports), 'reverted');
-  assert.deepEqual(ng.statuses, ['reverted']);
+  assert.deepEqual(ng.statuses, ['reverting', 'reverted']);
 });
 
 test('戻せなかった記録は未完了のまま残る', async () => {
@@ -109,7 +119,7 @@ test('戻せなかった記録は未完了のまま残る', async () => {
   assert.deepEqual(f.statuses, []);
 });
 
-const item = (customerId: string, status: 'pending' | 'applied' | 'reverted') => ({ ...record, customerId, status });
+const item = (customerId: string, status: 'pending' | 'applied' | 'reverting' | 'reverted') => ({ ...record, customerId, status });
 
 test('引き継ぎでは、指定にかかわらず未完了の記録をすべて対象にする', () => {
   const items = [item('a', 'applied'), item('b', 'pending'), item('c', 'pending'), item('d', 'reverted')];
@@ -146,4 +156,22 @@ test('巻き戻し: 欄が記録と違う値なら、Driveに触る前に中断�
   f.names.set('F1', 'サ　澤村惠');
   await assert.rejects(revertCustomer(record, f.ports), /master-changed/);
   assert.equal(f.names.get('F1'), 'サ　澤村惠');
+});
+
+test('巻き戻しの途中の記録は、未完了として扱う', () => {
+  assert.deepEqual(selectUnfinished([item('a', 'reverting'), item('b', 'applied')]).map((i) => i.customerId), ['a']);
+});
+
+test('巻き戻し: 保存名が変わっていたら、Driveは戻して欄は書き換えない', async () => {
+  const f = fake({ savedName: '沢村花' });
+  f.names.set('F1', 'サ　澤村惠');
+  await revertCustomer(record, f.ports);
+  assert.equal(f.names.get('F1'), 'サ　沢村恵');
+  assert.equal(f.folderName(), undefined);
+});
+
+test('巻き戻し: 欄だけ設定した後に新名のフォルダができていたら中断する', async () => {
+  const f = fake({ current: '澤村惠', createdSince: true });
+  await assert.rejects(revertCustomer({ ...record, folders: [], files: [], newFolderName: 'サ　澤村惠' }, f.ports), /folder-conflict/);
+  assert.equal(f.folderName(), '澤村惠');
 });
