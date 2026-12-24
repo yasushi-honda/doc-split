@@ -14,6 +14,12 @@ import { executeDriveExport } from '../src/drive/executeDriveExport';
 import { sweepStuckDriveExports } from '../src/drive/driveExportScheduled';
 import { retryDriveExportCore } from '../src/drive/retryDriveExport';
 import { MASTER_PATHS } from '../src/utils/masterPaths';
+import {
+  transferFolderClaimForRename,
+  ClaimTransferBlockedError,
+  readClaim,
+  buildFolderLockId,
+} from '../src/drive/driveFolderClaim';
 
 const db = admin.firestore();
 const COLLECTIONS = ['documents', 'settings', MASTER_PATHS.customers, 'internal', 'driveFolderLocks'];
@@ -136,4 +142,38 @@ describe('Driveの利用者フォルダ名と一時停止 (ADR-0034 PR4)', () =>
     const error = await retryDriveExportCore(db, 'd1', makeFakeDrive()).catch((e: unknown) => e);
     expect((error as { reason?: string }).reason).to.equal('paused');
   });
+});
+
+describe('改名時のclaimの付け替え (ADR-0034 PR4)', () => {
+  beforeEach(async () => cleanupCollections(db, COLLECTIONS));
+
+  const claim = async (name: string) => readClaim(db, 'cm1', name);
+  const put = async (name: string, data: Record<string, unknown>) =>
+    db.collection('driveFolderLocks').doc(buildFolderLockId('cm1', name)).set({ parentId: 'cm1', name, attempt: null, ...data });
+
+  it('旧名を無効化し、新名をresolvedにする。往復できる', async () => {
+    await put('旧', { state: 'resolved', folderId: 'F1' });
+    await transferFolderClaimForRename(db, 'cm1', '旧', '新', 'F1');
+    expect((await claim('旧'))?.state).to.equal('invalidated');
+    expect(await claim('新')).to.include({ state: 'resolved', folderId: 'F1' });
+
+    await transferFolderClaimForRename(db, 'cm1', '新', '旧', 'F1');
+    expect(await claim('旧')).to.include({ state: 'resolved', folderId: 'F1' });
+    expect((await claim('新'))?.state).to.equal('invalidated');
+  });
+
+  for (const [label, data] of [
+    ['別のフォルダを指す', { state: 'resolved', folderId: 'F9' }],
+    ['divergent', { state: 'divergent', folderId: 'F1' }],
+    ['作成中', { state: 'creating', attempt: { attemptId: 'a', startedAtMs: Date.now(), runId: null } }],
+  ] as const) {
+    it(`新名のclaimが${label}なら、何も書かない`, async () => {
+      await put('旧', { state: 'resolved', folderId: 'F1' });
+      await put('新', data);
+      const error = await transferFolderClaimForRename(db, 'cm1', '旧', '新', 'F1').catch((e: unknown) => e);
+      expect(error).to.be.instanceOf(ClaimTransferBlockedError);
+      expect((await claim('旧'))?.state).to.equal('resolved');
+      expect((error as Error).message).not.to.match(/旧|新/);
+    });
+  }
 });

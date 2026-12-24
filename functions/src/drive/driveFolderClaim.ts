@@ -1444,3 +1444,72 @@ export async function verifyFolderClaim(
   );
   return { folderId: claim.folderId, restored: false };
 }
+
+/** 改名でclaimを付け替えられない状態(人手の確認が必要、または別の処理が進行中)。 */
+export class ClaimTransferBlockedError extends Error {
+  constructor(reason: 'divergent' | 'creating' | 'other-folder') {
+    // フォルダ名は利用者名を含むため、メッセージに入れない(改名スクリプトのログは公開CIに出る)
+    super(`claim transfer blocked: ${reason}`);
+    this.name = 'ClaimTransferBlockedError';
+  }
+}
+
+/**
+ * フォルダの改名に合わせて、claimを (親, 旧名) から (親, 新名) へ付け替える(ADR-0034 PR4)。
+ * 旧claimは指定のfolderIdを指すものだけ無効化し、新claimは`invalidated`(巻き戻し後の再実行)からも
+ * 書ける。新名のclaimが別のフォルダを指す・`divergent`・進行中の`creating`なら、何も書かずに中断する。
+ */
+export async function transferFolderClaimForRename(
+  firestore: admin.firestore.Firestore,
+  parentId: string,
+  oldName: string,
+  newName: string,
+  folderId: string
+): Promise<void> {
+  const oldRef = claimRef(firestore, parentId, oldName);
+  const newRef = claimRef(firestore, parentId, newName);
+  await runClaimTransaction(firestore, async (tx) => {
+    const [oldSnap, newSnap] = await tx.getAll(oldRef, newRef);
+    const oldClaim = oldSnap!.exists ? normalizeClaim(oldSnap!.data()!, parentId, oldName) : null;
+    const newClaim = newSnap!.exists ? normalizeClaim(newSnap!.data()!, parentId, newName) : null;
+
+    for (const claim of [oldClaim, newClaim]) {
+      if (claim?.state === 'divergent') throw new ClaimTransferBlockedError('divergent');
+      if (hasValidInFlightCreatingLease(claim)) throw new ClaimTransferBlockedError('creating');
+    }
+    if (newClaim?.state === 'resolved' && newClaim.folderId !== folderId) {
+      throw new ClaimTransferBlockedError('other-folder');
+    }
+
+    if (oldClaim?.state === 'resolved' && oldClaim.folderId === folderId) {
+      tx.set(
+        oldRef,
+        stripUndefined({
+          state: 'invalidated' as const,
+          attempt: null,
+          parentId,
+          name: oldName,
+          expireAt: ttlTimestamp(),
+          resyncHistory: oldClaim.resyncHistory,
+        })
+      );
+    }
+    const nowMs = Date.now();
+    tx.set(
+      newRef,
+      stripUndefined({
+        state: 'resolved' as const,
+        folderId,
+        attempt: null,
+        resolvedAtMs: nowMs,
+        verifiedAtMs: nowMs,
+        missCount: 0,
+        missRunIds: [] as string[],
+        parentId,
+        name: newName,
+        expireAt: ttlTimestamp(),
+        resyncHistory: newClaim?.resyncHistory,
+      })
+    );
+  });
+}
