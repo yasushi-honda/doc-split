@@ -20,8 +20,16 @@ export interface RenameRecord {
   folderName: { from: string | undefined; to: string | undefined };
 }
 
+/** pendingは適用の途中。pendingが残る間は、一時停止を解除しない */
+export type RecordStatus = 'pending' | 'applied' | 'reverted';
+export type StoredRecord = RenameRecord & { status: RecordStatus };
+
 export interface RenamePorts {
+  /** pendingとして保存する */
   saveRecord(record: RenameRecord): Promise<void>;
+  finishRecord(customerId: string, status: 'applied' | 'reverted'): Promise<void>;
+  /** 出力と同じ名前で、改名したフォルダだけが見つかるか */
+  verify(record: RenameRecord): Promise<boolean>;
   getName(id: string): Promise<string | null>;
   rename(id: string, name: string): Promise<void>;
   /** 親の直下にある同名フォルダのID */
@@ -32,7 +40,7 @@ export interface RenamePorts {
 }
 
 export class RevertError extends Error {
-  constructor(reason: 'unexpected-name' | 'folder-conflict' | 'master-changed') {
+  constructor(reason: 'unexpected-name' | 'folder-conflict' | 'master-changed' | 'no-record') {
     // 名前は利用者名を含むため、メッセージに入れない
     super(`revert blocked: ${reason}`);
     this.name = 'RevertError';
@@ -50,13 +58,27 @@ export async function applyCustomer(record: RenameRecord, ports: RenamePorts): P
       await ports.transferClaim(folder.parentId, folder.oldName, folder.newName, folder.id);
     }
     for (const file of record.files) await ports.rename(file.id, file.newName);
-    if (record.folderName.from === record.folderName.to) return 'applied';
-    if (await ports.setFolderName(record.customerId, record.folderName.to, record.expected)) return 'applied';
+    const named =
+      record.folderName.from === record.folderName.to ||
+      (await ports.setFolderName(record.customerId, record.folderName.to, record.expected));
+    if (named && (await ports.verify(record))) {
+      await ports.finishRecord(record.customerId, 'applied');
+      return 'applied';
+    }
   } catch (error) {
     console.error(`  適用に失敗したため戻します: ${record.customerId} ${(error as Error).name}`);
   }
   await revertCustomer(record, ports);
+  await ports.finishRecord(record.customerId, 'reverted');
   return 'reverted';
+}
+
+export const selectUnfinished = <T extends StoredRecord>(items: readonly T[]): T[] =>
+  items.filter((i) => i.status === 'pending');
+
+export function selectForRollback<T extends StoredRecord>(items: readonly T[], customerIds?: readonly string[]): T[] {
+  if (customerIds?.some((id) => !items.some((i) => i.customerId === id))) throw new RevertError('no-record');
+  return items.filter((i) => i.status !== 'reverted' && (!customerIds || customerIds.includes(i.customerId)));
 }
 
 /** 今の値が適用後と一致するものだけを戻す。適用前の値のものは何もしない(繰り返し実行できる) */

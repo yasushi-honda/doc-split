@@ -26,7 +26,14 @@ import {
   type DriveFile,
   type MasterRow,
 } from './lib/driveFolderRename';
-import { applyCustomer, revertCustomer, type RenamePorts, type RenameRecord } from './lib/driveFolderRenameRun';
+import {
+  applyCustomer,
+  revertCustomer,
+  selectForRollback,
+  selectUnfinished,
+  type RenamePorts,
+  type StoredRecord,
+} from './lib/driveFolderRenameRun';
 import type { DriveFolderTemplate } from '../shared/types';
 
 const WRITABLE_PROJECTS = ['doc-split-dev', 'docsplit-kanameone'];
@@ -232,7 +239,17 @@ async function planOne(
 function ports(ctx: Context, runId: string): RenamePorts {
   return {
     async saveRecord(record) {
-      await db.doc(`${RUNS}/${runId}/items/${record.customerId}`).set(JSON.parse(JSON.stringify(record)));
+      await db.doc(`${RUNS}/${runId}/items/${record.customerId}`).set({ ...JSON.parse(JSON.stringify(record)), status: 'pending' });
+    },
+    async finishRecord(customerId, status) {
+      await db.doc(`${RUNS}/${runId}/items/${customerId}`).update({ status });
+    },
+    async verify(record) {
+      for (const folder of record.folders) {
+        const hits = await this.findFolders(folder.parentId, folder.newName);
+        if (hits.length !== 1 || hits[0] !== folder.id) return false;
+      }
+      return true;
     },
     async getName(id) {
       return (await ctx.drive.files.get({ fileId: id, fields: 'name', supportsAllDrives: true })).data.name ?? null;
@@ -327,13 +344,25 @@ async function dryRun(ctx: Context): Promise<void> {
   for (const [key, ids] of [...byResult].sort()) console.log(`${key}: ${ids.length}人 ${ids.join(',')}`);
 }
 
-async function revertRecorded(ctx: Context, runId: string, customerIds?: string[]): Promise<void> {
-  const items = await db.collection(`${RUNS}/${runId}/items`).get();
-  for (const item of items.docs) {
-    if (customerIds && !customerIds.includes(item.id)) continue;
-    await revertCustomer(item.data() as RenameRecord, ports(ctx, runId));
-    console.log(`  戻しました: ${item.id}`);
+async function loadRecords(runId: string): Promise<StoredRecord[]> {
+  return (await db.collection(`${RUNS}/${runId}/items`).get()).docs.map((d) => d.data() as StoredRecord);
+}
+
+async function revertRecords(ctx: Context, runId: string, records: StoredRecord[]): Promise<void> {
+  for (const record of records) {
+    await revertCustomer(record, ports(ctx, runId));
+    await ports(ctx, runId).finishRecord(record.customerId, 'reverted');
+    console.log(`  戻しました: ${record.customerId}`);
   }
+}
+
+/** 適用の途中の利用者が1人でも残る間は、出力を再開しない */
+async function releaseIfFinished(runId: string, pauseId: string): Promise<void> {
+  const unfinished = selectUnfinished(await loadRecords(runId));
+  if (unfinished.length > 0) {
+    throw new PreconditionError(`未完了の利用者が残っています(停止は解除しません): ${unfinished.map((r) => r.customerId).join(',')}`);
+  }
+  await releasePause(pauseId);
 }
 
 async function execute(ctx: Context): Promise<void> {
@@ -345,8 +374,8 @@ async function execute(ctx: Context): Promise<void> {
   let wrote = !!args.resumeRunId;
   try {
     await drain();
-    // 中断した利用者は、記録をもとに一度戻してから、今の状態で計画を作り直す
-    if (args.resumeRunId) await revertRecorded(ctx, runId, ids);
+    // 中断した利用者は、指定にかかわらず記録をもとに戻してから、今の状態で計画を作り直す
+    if (args.resumeRunId) await revertRecords(ctx, runId, selectUnfinished(await loadRecords(runId)));
 
     const counts = { applied: 0, reverted: 0, skipped: 0, unchanged: 0 };
     for (const id of ids) {
@@ -376,15 +405,8 @@ async function execute(ctx: Context): Promise<void> {
       );
       counts[result]++;
       console.log(`  ${result}: ${id} フォルダ${plan.folders.length}件 ファイル${plan.files.length}件`);
-      if (result === 'applied') {
-        // 出力と同じ名前で、改名したフォルダだけが見つかることを確かめる
-        for (const folder of plan.folders) {
-          const hits = await ports(ctx, runId).findFolders(folder.parentId, folder.newName);
-          if (hits.length !== 1 || hits[0] !== folder.id) throw new PreconditionError(`改名後の確認に失敗しました: ${id}`);
-        }
-      }
     }
-    await releasePause(runId);
+    await releaseIfFinished(runId, runId);
     console.log(`結果: 改名${counts.applied} / 戻した${counts.reverted} / 飛ばした${counts.skipped} / 変更なし${counts.unchanged}(停止は解除)`);
   } catch (error) {
     if (!wrote) {
@@ -402,8 +424,8 @@ async function rollback(ctx: Context): Promise<void> {
   await acquirePause(pauseId, [args.runId]);
   await drain();
   // 失敗した場合は停止を残す
-  await revertRecorded(ctx, args.runId, args.customerIds);
-  await releasePause(pauseId);
+  await revertRecords(ctx, args.runId, selectForRollback(await loadRecords(args.runId), args.customerIds));
+  await releaseIfFinished(args.runId, pauseId);
   console.log('巻き戻しが終わりました(停止は解除)');
 }
 

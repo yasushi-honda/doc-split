@@ -1,6 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyCustomer, revertCustomer, type RenamePorts, type RenameRecord } from './driveFolderRenameRun';
+import {
+  applyCustomer,
+  revertCustomer,
+  selectUnfinished,
+  selectForRollback,
+  type RenamePorts,
+  type RenameRecord,
+} from './driveFolderRenameRun';
 
 const record: RenameRecord = {
   customerId: 'c1',
@@ -10,13 +17,16 @@ const record: RenameRecord = {
   folderName: { from: undefined, to: '澤村惠' },
 };
 
-function fake(options: { fail?: string; masterChanged?: boolean; extraFolder?: string } = {}) {
+function fake(options: { fail?: string; masterChanged?: boolean; extraFolder?: string; unverified?: boolean } = {}) {
   const names = new Map([['F1', 'サ　沢村恵'], ['f1', 'a_沢村恵.pdf']]);
   const claims: string[] = [];
   let folderName: string | undefined;
   const saved: RenameRecord[] = [];
+  const statuses: string[] = [];
   const ports: RenamePorts = {
     saveRecord: async (r) => void saved.push(r),
+    finishRecord: async (_id, status) => void statuses.push(status),
+    verify: async () => !options.unverified,
     getName: async (id) => names.get(id) ?? null,
     rename: async (id, name) => {
       if (options.fail === id) throw new Error('drive failure');
@@ -33,7 +43,7 @@ function fake(options: { fail?: string; masterChanged?: boolean; extraFolder?: s
       return true;
     },
   };
-  return { ports, names, claims, saved, folderName: () => folderName };
+  return { ports, names, claims, saved, statuses, folderName: () => folderName };
 }
 
 test('記録を残してから、フォルダ・claim・ファイル・欄の順に変える', async () => {
@@ -79,4 +89,33 @@ test('巻き戻し: 記録と違う名前になっていたら中断する', asy
   const f = fake();
   f.names.set('F1', '別の名前');
   await assert.rejects(revertCustomer(record, f.ports), /unexpected-name/);
+});
+
+test('適用できた記録はapplied、戻した記録はrevertedになる', async () => {
+  const ok = fake();
+  await applyCustomer(record, ok.ports);
+  assert.deepEqual(ok.statuses, ['applied']);
+  const ng = fake({ unverified: true });
+  assert.equal(await applyCustomer(record, ng.ports), 'reverted');
+  assert.deepEqual(ng.statuses, ['reverted']);
+});
+
+test('戻せなかった記録は未完了のまま残る', async () => {
+  const f = fake({ unverified: true, extraFolder: 'サ　沢村恵' });
+  await assert.rejects(applyCustomer(record, f.ports), /folder-conflict/);
+  assert.deepEqual(f.statuses, []);
+});
+
+const item = (customerId: string, status: 'pending' | 'applied' | 'reverted') => ({ ...record, customerId, status });
+
+test('引き継ぎでは、指定にかかわらず未完了の記録をすべて対象にする', () => {
+  const items = [item('a', 'applied'), item('b', 'pending'), item('c', 'pending'), item('d', 'reverted')];
+  assert.deepEqual(selectUnfinished(items).map((i) => i.customerId), ['b', 'c']);
+});
+
+test('巻き戻しの対象は戻していない記録。記録の無いIDを指定したら中断する', () => {
+  const items = [item('a', 'applied'), item('b', 'pending'), item('d', 'reverted')];
+  assert.deepEqual(selectForRollback(items).map((i) => i.customerId), ['a', 'b']);
+  assert.deepEqual(selectForRollback(items, ['a']).map((i) => i.customerId), ['a']);
+  assert.throws(() => selectForRollback(items, ['zz']), /no-record/);
 });
