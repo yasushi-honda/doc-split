@@ -69,6 +69,8 @@ PR4で変えた点(2026-12-24、decision-maker承認。下の図と、上の「�
 - IDなし書類の「複数なら出力を止める」は実装しない。IDなしはフリガナを取得できず、`furiganaFallback: stop` では出力前に失敗する(この設定を改名の実行条件にする)
 - `driveFolderName` を持つマスターは自動統合しない(手動確認)
 - 今回の改名の対象は、今 `officialName` がある利用者。取込後は表示ファイル名を作り直してから再実行する
+- 改名は `scripts/rename-drive-customer-folders.ts`(Run Operations Script)。`driveFolderName` を持つ利用者も毎回検査し、正式表記を消した場合は元の名前に戻す。未完了の利用者が残る間は停止を解除しない
+- dev(2026-12-24): 改名・再dry-runで変更なし・巻き戻し・再適用・改名後の出力が同じフォルダに入ることを確認。中断からの再開は自動テストのみ。改名直後の `files.list` の反映時間は未計測(claimで重複作成を防ぐ)
 
 ```mermaid
 sequenceDiagram
