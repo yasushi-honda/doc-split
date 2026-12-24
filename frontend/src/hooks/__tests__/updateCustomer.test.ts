@@ -17,6 +17,7 @@ vi.mock('firebase/firestore', async () => {
     ...actual,
     doc: (...args: unknown[]) => mockDoc(...args),
     updateDoc: (...args: unknown[]) => mockUpdateDoc(...args),
+    getDoc: async () => ({ data: () => ({ name: '田中太郎' }) }),
   }
 })
 

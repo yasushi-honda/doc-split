@@ -116,6 +116,7 @@ async function main(): Promise<void> {
   // と同型の対策)。
   const { getDriveSettings, getDriveClient } = await import('../functions/src/utils/driveAuth');
   const { resolveFolderSegments } = await import('../functions/src/drive/folderPath');
+  const { resolveDriveCustomerName, snapshotCustomerName } = await import('../functions/src/drive/driveCustomerName');
   const { SUPPORTS_ALL_DRIVES, escapeQueryValue } = await import(
     '../functions/src/drive/driveApiConstants'
   );
@@ -440,12 +441,14 @@ async function main(): Promise<void> {
   }
 
   const customerFuriganaCache = new Map<string, string | undefined>();
+  const customerFolderNameCache = new Map<string, string | undefined>();
   async function getCustomerFurigana(customerId: string | null | undefined): Promise<string | undefined> {
     if (!customerId) return undefined;
     if (customerFuriganaCache.has(customerId)) return customerFuriganaCache.get(customerId);
     const snap = await db.doc(`masters/customers/items/${customerId}`).get();
     const furigana = snap.exists ? (snap.data() as { furigana?: string }).furigana : undefined;
     customerFuriganaCache.set(customerId, furigana);
+    customerFolderNameCache.set(customerId, (snap.data() as { driveFolderName?: string } | undefined)?.driveFolderName);
     return furigana;
   }
 
@@ -523,7 +526,9 @@ async function main(): Promise<void> {
         // 無駄なDrive呼び出しを避ける)
         const fullDocInput: FolderPathDocInput = {
           careManagerName: careManagerRaw,
-          customerName: (firestoreData.customerName as string | undefined) ?? '',
+          customerName: resolveDriveCustomerName((firestoreData.customerName as string | undefined) ?? '', {
+            driveFolderName: customerFolderNameCache.get(resolvedCustomerId ?? ''),
+          }),
           customerFurigana: resolvedCustomerFurigana ?? undefined,
           documentCategory: resolvedDocumentCategory,
           documentType: documentTypeRaw,
@@ -572,7 +577,10 @@ async function main(): Promise<void> {
       expectedFirestoreSnapshotHash: firestoreData
         ? computeFirestoreSnapshotHash({
             careManager: (firestoreData.careManager as string | undefined) ?? '',
-            customerName: (firestoreData.customerName as string | undefined) ?? '',
+            // driveFolderNameが変わった古いplanを実行時に弾く
+            customerName: snapshotCustomerName((firestoreData.customerName as string | undefined) ?? '', {
+              driveFolderName: customerFolderNameCache.get(resolvedCustomerId ?? ''),
+            }),
             customerId: resolvedCustomerId,
             customerFurigana: resolvedCustomerFurigana,
             documentCategory: resolvedDocumentCategory,

@@ -195,3 +195,16 @@ export async function getSarashinaSummaryGate(
   }
   return { enabled, allowlist: rawAllowlist as string[], autoOnOcr };
 }
+
+/**
+ * Driveのフォルダ名を整理する間の一時停止(ADR-0034、settings/features.driveExportPaused に実行IDが入る)。
+ * 値があれば停止とみなす(fail-closed)。
+ */
+export function isDriveExportPausedData(data: admin.firestore.DocumentData | undefined): boolean {
+  const value = data?.driveExportPaused;
+  return value !== undefined && value !== null && value !== false && value !== '';
+}
+
+export async function isDriveExportPaused(db: admin.firestore.Firestore): Promise<boolean> {
+  return isDriveExportPausedData((await db.doc(FEATURE_FLAGS_DOC_PATH).get()).data());
+}

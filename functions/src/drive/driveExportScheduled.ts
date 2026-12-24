@@ -20,7 +20,7 @@
 
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import * as admin from 'firebase-admin';
-import { isDriveExportEnabled } from '../utils/featureFlags';
+import { isDriveExportEnabled, isDriveExportPaused } from '../utils/featureFlags';
 import { executeDriveExport } from './executeDriveExport';
 import type { ExportDocumentDeps } from './exportDocument';
 import type { DriveExportStatus } from '../../../shared/types';
@@ -99,6 +99,13 @@ export async function sweepStuckDriveExports(
   firestore: admin.firestore.Firestore,
   exportDeps: Partial<ExportDocumentDeps> = {}
 ): Promise<SweepResult> {
+  // フォルダ名の整理中は、停止前からのerrorを書き換えないよう何もしない(ADR-0034)
+  if (await isDriveExportPaused(firestore)) {
+    // 停止が残ったままでも「対象なし」と区別できるようにする
+    console.warn('[driveExportScheduled] driveExportPaused のため何もしません(settings/features)');
+    return { requeued: 0, failed: 0, skipped: 0 };
+  }
+
   const cursor = await readSweepCursor(firestore);
 
   let query = firestore

@@ -281,6 +281,12 @@ async function updateCustomer(params: UpdateCustomerParams): Promise<void> {
   } else if (params.officialNameUpdate?.type === 'clear') {
     data.officialName = deleteField()
   }
+  // 改姓・誤字修正の後は、新しい名前のフォルダへ出力する(ADR-0034)。
+  // 編集画面を開いた時点ではなく、今の保存値と比べる
+  const current = (await getDoc(docRef)).data()?.name
+  if (current !== undefined && current !== data.name) {
+    data.driveFolderName = deleteField()
+  }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   await updateDoc(docRef, data as any)
 }
@@ -1553,8 +1559,14 @@ async function bulkImportCustomersWithActions(
           }
           await updateDoc(docRef, { officialName })
         } else {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          await updateDoc(docRef, { ...baseData, ...(officialName ? { officialName } : {}) } as any)
+          // 保存値そのものと比べる(正規化前の字が残る保存値は、この書込みで名前が変わる)
+          const renamed = currentName !== undefined && currentName !== normalizedName
+          await updateDoc(docRef, {
+            ...baseData,
+            ...(officialName ? { officialName } : {}),
+            ...(renamed ? { driveFolderName: deleteField() } : {}),
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          } as any)
         }
         overwritten++
       } else {

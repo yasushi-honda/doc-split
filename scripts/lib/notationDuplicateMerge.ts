@@ -38,6 +38,8 @@ export interface CustomerRecord {
   notes: string;
   aliases: string[];
   isDuplicate: boolean;
+  /** Driveのフォルダ名(ADR-0034)。統合すると出力先が分かれるため、持つ組は手動確認にする */
+  driveFolderName?: string;
 }
 
 export interface NotationDuplicateGroup {
@@ -58,6 +60,10 @@ function hasExactMatchSubset(members: CustomerRecord[]): boolean {
     nameCounts.set(m.name, (nameCounts.get(m.name) ?? 0) + 1);
   }
   return [...nameCounts.values()].some((count) => count > 1);
+}
+
+function hasDriveFolderName(members: CustomerRecord[]): boolean {
+  return members.some((m) => !!m.driveFolderName);
 }
 
 /**
@@ -128,7 +134,10 @@ export function partitionNotationGroups(customers: CustomerRecord[]): {
 } {
   const all = groupByNormalizedName(customers);
   const isExcluded = (members: CustomerRecord[]) =>
-    hasExactMatchSubset(members) || hasIsDuplicateFlag(members) || hasConflictingFurigana(members);
+    hasExactMatchSubset(members) ||
+    hasIsDuplicateFlag(members) ||
+    hasDriveFolderName(members) ||
+    hasConflictingFurigana(members);
   return {
     included: all.filter((g) => !isExcluded(g.members)),
     excluded: all.filter((g) => isExcluded(g.members)),

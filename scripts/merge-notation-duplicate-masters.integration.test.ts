@@ -293,7 +293,7 @@ test('--execute: 完全一致サブグループを含む3件混在グループ�
   await seedDocument('doc3', { customerId: 'personA3', customerName: '田中 太郎', ...unrelatedDocFields() });
 
   const result = runScript(['--execute']);
-  assert.match(result.stdout, /自動統合の対象外です\(完全一致の同姓同名候補混在\/isDuplicateフラグ\/furigana食い違いのいずれか\)/);
+  assert.match(result.stdout, /自動統合の対象外です\(完全一致の同姓同名候補混在\/isDuplicateフラグ\/Driveのフォルダ名あり\/furigana食い違いのいずれか\)/);
   assert.match(result.stdout, /対象なし/);
 
   for (const id of ['personA1', 'personA2', 'personA3']) {

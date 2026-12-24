@@ -8,6 +8,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import React from 'react'
 
 const mockGetDocs = vi.fn()
+const mockGetDoc = vi.fn()
 const mockUpdateDoc = vi.fn()
 const mockSetDoc = vi.fn()
 
@@ -18,6 +19,7 @@ vi.mock('firebase/firestore', async () => {
     doc: vi.fn(() => ({ id: 'mock-doc-ref' })),
     collection: vi.fn(() => ({})),
     getDocs: (...a: unknown[]) => mockGetDocs(...a),
+    getDoc: (...a: unknown[]) => mockGetDoc(...a),
     updateDoc: (...a: unknown[]) => mockUpdateDoc(...a),
     setDoc: (...a: unknown[]) => mockSetDoc(...a),
     deleteField: () => 'DELETE',
@@ -54,6 +56,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mockGetDocs.mockResolvedValue(snapshotOf([existing]))
   mockUpdateDoc.mockResolvedValue(undefined)
+  mockGetDoc.mockResolvedValue({ data: () => existing.data })
   mockSetDoc.mockResolvedValue(undefined)
 })
 
@@ -159,5 +162,44 @@ describe('CSV取込の照合', () => {
     expect(row?.sameReadingExisting).toBe(true)
     expect(row?.existingData?.officialName).toBe('澤村惠')
     expect(row?.csvData.originalName).toBe('澤村惠')
+  })
+})
+
+describe('Driveの利用者フォルダ名(driveFolderName、ADR-0034 PR4)', () => {
+  const base = { id: 'cust-1', furigana: 'サワムラメグミ', isDuplicate: false }
+
+  async function update(extra: { name: string }) {
+    const { result } = renderHook(() => useUpdateCustomer(), { wrapper })
+    await act(async () => {
+      await result.current.mutateAsync({ ...base, ...extra })
+    })
+    return mockUpdateDoc.mock.calls[0]?.[1] as Record<string, unknown>
+  }
+
+  it('名前を変えた保存では消す', async () => {
+    expect((await update({ name: '沢村花' })).driveFolderName).toBe('DELETE')
+  })
+
+  it('名前を変えない保存では送らない', async () => {
+    expect('driveFolderName' in (await update({ name: '沢村恵' }))).toBe(false)
+  })
+
+  const data = { name: '沢村恵', furigana: '' }
+
+  it('CSVの上書きで名前が変わる行は消す', async () => {
+    mockGetDocs.mockResolvedValue(snapshotOf([{ id: 'cust-1', data: { name: '鈴木花子' } }]))
+    await bulkImport([{ data, existingId: 'cust-1', action: 'overwrite' }])
+    expect(mockUpdateDoc.mock.calls[0]?.[1]).toMatchObject({ driveFolderName: 'DELETE' })
+  })
+
+  it('保存値が正規化前の字なら、書込みで名前が変わるので消す', async () => {
+    mockGetDocs.mockResolvedValue(snapshotOf([{ id: 'cust-1', data: { name: '澤村惠' } }]))
+    await bulkImport([{ data, existingId: 'cust-1', action: 'overwrite' }])
+    expect(mockUpdateDoc.mock.calls[0]?.[1]).toMatchObject({ driveFolderName: 'DELETE' })
+  })
+
+  it('CSVの上書きで名前が同じ行は送らない', async () => {
+    await bulkImport([{ data, existingId: 'cust-1', action: 'overwrite' }])
+    expect('driveFolderName' in (mockUpdateDoc.mock.calls[0]?.[1] as object)).toBe(false)
   })
 })
