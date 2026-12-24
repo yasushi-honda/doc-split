@@ -31,6 +31,8 @@ export interface RenamePorts {
   /** 出力と同じ名前で、改名したフォルダだけが見つかるか */
   verify(record: RenameRecord): Promise<boolean>;
   getName(id: string): Promise<string | null>;
+  /** 今のdriveFolderName */
+  getFolderName(customerId: string): Promise<string | undefined>;
   rename(id: string, name: string): Promise<void>;
   /** 親の直下にある同名フォルダのID */
   findFolders(parentId: string, name: string): Promise<string[]>;
@@ -48,16 +50,27 @@ export class RevertError extends Error {
 }
 
 /**
- * @returns 'applied' すべて適用した / 'reverted' 途中で失敗したので元に戻した
+ * @returns 'applied' すべて適用した / 'reverted' 途中で失敗したので元に戻した /
+ *   'skipped' 計画の後にフォルダ名が変わっていたので何も書いていない
  */
-export async function applyCustomer(record: RenameRecord, ports: RenamePorts): Promise<'applied' | 'reverted'> {
+export async function applyCustomer(
+  record: RenameRecord,
+  ports: RenamePorts
+): Promise<'applied' | 'reverted' | 'skipped'> {
+  for (const folder of record.folders) {
+    if ((await ports.getName(folder.id)) !== folder.oldName) return 'skipped';
+  }
   await ports.saveRecord(record);
   try {
+    // Driveの画面での手操作は止められないので、変える直前にもう一度名前を確かめる
     for (const folder of record.folders) {
+      if ((await ports.getName(folder.id)) !== folder.oldName) throw new RevertError('unexpected-name');
       await ports.rename(folder.id, folder.newName);
       await ports.transferClaim(folder.parentId, folder.oldName, folder.newName, folder.id);
     }
-    for (const file of record.files) await ports.rename(file.id, file.newName);
+    for (const file of record.files) {
+      if ((await ports.getName(file.id)) === file.oldName) await ports.rename(file.id, file.newName);
+    }
     const named =
       record.folderName.from === record.folderName.to ||
       (await ports.setFolderName(record.customerId, record.folderName.to, record.expected));
@@ -83,11 +96,15 @@ export function selectForRollback<T extends StoredRecord>(items: readonly T[], c
 
 /** 今の値が適用後と一致するものだけを戻す。適用前の値のものは何もしない(繰り返し実行できる) */
 export async function revertCustomer(record: RenameRecord, ports: RenamePorts): Promise<void> {
-  // 先に全項目を確かめ、戻せないものがあれば何も書かない
-  for (const item of [...record.folders, ...record.files]) {
-    const name = await ports.getName(item.id);
-    if (name !== item.oldName && name !== item.newName) throw new RevertError('unexpected-name');
+  // 先に全項目を確かめ、戻せないものがあれば何も書かない。手で変えられたファイル名はそのまま残す
+  for (const folder of record.folders) {
+    const name = await ports.getName(folder.id);
+    if (name !== folder.oldName && name !== folder.newName) throw new RevertError('unexpected-name');
   }
+  const { from, to } = record.folderName;
+  const current = from === to ? from : await ports.getFolderName(record.customerId);
+  // 欄なし(undefined)は、名前の変更で画面が消した場合。Driveは戻し、欄は書かない
+  if (current !== from && current !== to && current !== undefined) throw new RevertError('master-changed');
   for (const folder of record.folders) {
     for (const name of [folder.oldName, folder.newName]) {
       const others = (await ports.findFolders(folder.parentId, name)).filter((id) => id !== folder.id);
@@ -102,9 +119,8 @@ export async function revertCustomer(record: RenameRecord, ports: RenamePorts): 
   for (const file of record.files) {
     if ((await ports.getName(file.id)) === file.newName) await ports.rename(file.id, file.oldName);
   }
-  const { from, to } = record.folderName;
-  if (from === to) return;
-  if (await ports.setFolderName(record.customerId, from, { driveFolderName: to })) return;
-  if (await ports.setFolderName(record.customerId, from, { driveFolderName: from })) return;
-  throw new RevertError('master-changed');
+  if (from === to || current !== to) return;
+  if (!(await ports.setFolderName(record.customerId, from, { driveFolderName: to }))) {
+    throw new RevertError('master-changed');
+  }
 }

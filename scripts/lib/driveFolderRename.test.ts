@@ -127,3 +127,17 @@ test('生成した名前が表示ファイル名と違うファイルは未解�
   if (plan.kind !== 'apply') return;
   assert.deepEqual([plan.files.length, plan.unresolvedFiles], [0, 1]);
 });
+
+test('改名先の名前のフォルダが同じ親に2つあれば、旧名が無くても飛ばす', () => {
+  assert.equal(skipReason({
+    customerFolders: [folder('F1', 'サ　澤村惠'), folder('F2', 'サ　澤村惠')],
+    filesByFolder: new Map([['F1', [file()]], ['F2', [file()]]]),
+  }), 'duplicate-folders');
+});
+
+test('同じ保存名の利用者が他にいれば、IDなしの書類を持ち主の根拠にしない', () => {
+  assert.equal(skipReason({
+    otherMasters: [master({ id: 'c2', officialName: undefined, furigana: 'タムラメグミ' })],
+    docsById: new Map([['d1', doc({ customerId: undefined })]]),
+  }), 'foreign-file');
+});

@@ -17,14 +17,17 @@ const record: RenameRecord = {
   folderName: { from: undefined, to: '澤村惠' },
 };
 
-function fake(options: { fail?: string; masterChanged?: boolean; extraFolder?: string; unverified?: boolean } = {}) {
+function fake(
+  options: { fail?: string; masterChanged?: boolean; extraFolder?: string; unverified?: boolean; current?: string } = {}
+) {
   const names = new Map([['F1', 'サ　沢村恵'], ['f1', 'a_沢村恵.pdf']]);
   const claims: string[] = [];
-  let folderName: string | undefined;
+  let folderName: string | undefined = options.current;
   const saved: RenameRecord[] = [];
   const statuses: string[] = [];
   const ports: RenamePorts = {
     saveRecord: async (r) => void saved.push(r),
+    getFolderName: async () => folderName,
     finishRecord: async (_id, status) => void statuses.push(status),
     verify: async () => !options.unverified,
     getName: async (id) => names.get(id) ?? null,
@@ -118,4 +121,29 @@ test('巻き戻しの対象は戻していない記録。記録の無いIDを指
   assert.deepEqual(selectForRollback(items).map((i) => i.customerId), ['a', 'b']);
   assert.deepEqual(selectForRollback(items, ['a']).map((i) => i.customerId), ['a']);
   assert.throws(() => selectForRollback(items, ['zz']), /no-record/);
+});
+
+test('手で変えられたファイル名は上書きせず、巻き戻しでも残す', async () => {
+  const f = fake();
+  f.names.set('f1', '手で直した.pdf');
+  assert.equal(await applyCustomer(record, f.ports), 'applied');
+  assert.equal(f.names.get('f1'), '手で直した.pdf');
+  await revertCustomer(record, f.ports);
+  assert.equal(f.names.get('f1'), '手で直した.pdf');
+});
+
+test('適用の直前にフォルダ名が変わっていたら、何も上書きしない', async () => {
+  const f = fake();
+  f.names.set('F1', '別の名前');
+  assert.equal(await applyCustomer(record, f.ports), 'skipped');
+  assert.equal(f.saved.length, 0);
+  assert.equal(f.names.get('F1'), '別の名前');
+  assert.equal(f.names.get('f1'), 'a_沢村恵.pdf');
+});
+
+test('巻き戻し: 欄が記録と違う値なら、Driveに触る前に中断する', async () => {
+  const f = fake({ current: '別の正式表記' });
+  f.names.set('F1', 'サ　澤村惠');
+  await assert.rejects(revertCustomer(record, f.ports), /master-changed/);
+  assert.equal(f.names.get('F1'), 'サ　澤村惠');
 });

@@ -117,12 +117,14 @@ export function planCustomerRename(input: RenameInput): CustomerPlan {
   const oldFolders = customerFolders.filter((f) => f.name === oldName);
   const newFolders = oldName === newName ? [] : customerFolders.filter((f) => f.name === newName);
   const parents = (folders: readonly CustomerFolder[]) => folders.map((f) => f.parentId);
-  if (new Set(parents(oldFolders)).size < oldFolders.length) return { kind: 'skip', reason: 'duplicate-folders' };
+  const hasSiblings = (list: readonly CustomerFolder[]) => new Set(parents(list)).size < list.length;
+  if (hasSiblings(oldFolders) || hasSiblings(newFolders)) return { kind: 'skip', reason: 'duplicate-folders' };
   if (newFolders.some((f) => parents(oldFolders).includes(f.parentId))) return { kind: 'skip', reason: 'target-exists' };
 
-  // IDなしの書類は、同じ名前の利用者が他にいないことを上で確認しているので、この利用者のものとする
+  // IDなしの書類は、同じ保存名の利用者が他にいないときだけ、この利用者のものとする
+  const nameIsUnique = !input.otherMasters.some((other) => other.name === master.name);
   const isMine = (doc: DocRow): boolean =>
-    doc.customerId ? doc.customerId === master.id : doc.customerName === master.name;
+    doc.customerId ? doc.customerId === master.id : nameIsUnique && doc.customerName === master.name;
   const byDriveFileId = new Map(
     [...docsById.values()].filter((d) => d.driveFileId).map((d) => [d.driveFileId as string, d])
   );

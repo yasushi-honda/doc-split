@@ -134,8 +134,11 @@ async function listCustomerFolders(ctx: Context): Promise<CustomerFolder[]> {
   let parents = [ctx.rootFolderId];
   for (let level = 0; level <= depth; level++) {
     const found: CustomerFolder[] = [];
+    const segment = ctx.template[level]!;
     for (const parentId of parents) {
       for (const f of await listChildren(ctx.drive, parentId)) {
+        // 固定名の階層は、出力と同じくその名前のフォルダだけを辿る
+        if (segment.type === 'fixed' && f.name !== segment.value) continue;
         if (f.mimeType === FOLDER_MIME) found.push({ id: f.id!, name: f.name!, parentId });
       }
     }
@@ -227,8 +230,11 @@ async function planOne(
   });
   if (plan.kind === 'apply') {
     for (const folder of plan.folders) {
+      // Driveに書く前に、付け替え元と先の両方のclaimを確かめる
+      const source = await ctx.claims.readClaim(db, folder.parentId, folder.oldName);
       const claim = await ctx.claims.readClaim(db, folder.parentId, folder.newName);
-      if (claim && (claim.state === 'divergent' || claim.state === 'creating' || (claim.state === 'resolved' && claim.folderId !== folder.id))) {
+      const blocked = (c: typeof claim) => c?.state === 'divergent' || c?.state === 'creating';
+      if (blocked(source) || blocked(claim) || (claim?.state === 'resolved' && claim.folderId !== folder.id)) {
         return { plan: { kind: 'skip', reason: 'claim-conflict' }, idlessDocs: idless.length };
       }
     }
@@ -250,6 +256,9 @@ function ports(ctx: Context, runId: string): RenamePorts {
         if (hits.length !== 1 || hits[0] !== folder.id) return false;
       }
       return true;
+    },
+    async getFolderName(customerId) {
+      return ((await db.doc(`${CUSTOMERS}/${customerId}`).get()).data()?.driveFolderName as string | undefined) || undefined;
     },
     async getName(id) {
       return (await ctx.drive.files.get({ fileId: id, fields: 'name', supportsAllDrives: true })).data.name ?? null;
@@ -421,6 +430,8 @@ async function execute(ctx: Context): Promise<void> {
 async function rollback(ctx: Context): Promise<void> {
   if (!args.runId) throw new PreconditionError('EXEC_ARGS_JSON の runId が必要です');
   const pauseId = `rollback-${args.runId}`;
+  // 指定の誤りで出力を止めないよう、停止の前に対象を確かめる
+  selectForRollback(await loadRecords(args.runId), args.customerIds);
   await acquirePause(pauseId, [args.runId]);
   await drain();
   // 失敗した場合は停止を残す
