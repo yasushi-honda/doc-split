@@ -189,6 +189,12 @@ describe('Driveの利用者フォルダ名(driveFolderName、ADR-0034 PR4)', () 
     expect(mockUpdateDoc.mock.calls[0]?.[1]).toMatchObject({ driveFolderName: 'DELETE' })
   })
 
+  it('保存値が正規化前の字なら、書込みで名前が変わるので消す', async () => {
+    mockGetDocs.mockResolvedValue(snapshotOf([{ id: 'cust-1', data: { name: '澤村惠' } }]))
+    await bulkImport([{ data, existingId: 'cust-1', action: 'overwrite' }])
+    expect(mockUpdateDoc.mock.calls[0]?.[1]).toMatchObject({ driveFolderName: 'DELETE' })
+  })
+
   it('CSVの上書きで名前が同じ行は送らない', async () => {
     await bulkImport([{ data, existingId: 'cust-1', action: 'overwrite' }])
     expect('driveFolderName' in (mockUpdateDoc.mock.calls[0]?.[1] as object)).toBe(false)

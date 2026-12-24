@@ -577,7 +577,10 @@ async function main(): Promise<void> {
       expectedFirestoreSnapshotHash: firestoreData
         ? computeFirestoreSnapshotHash({
             careManager: (firestoreData.careManager as string | undefined) ?? '',
-            customerName: (firestoreData.customerName as string | undefined) ?? '',
+            // driveFolderNameが変わった古いplanを実行時に弾くため、解決後のフォルダ用の氏名で比べる
+            customerName: resolveDriveCustomerName((firestoreData.customerName as string | undefined) ?? '', {
+              driveFolderName: customerFolderNameCache.get(resolvedCustomerId ?? ''),
+            }),
             customerId: resolvedCustomerId,
             customerFurigana: resolvedCustomerFurigana,
             documentCategory: resolvedDocumentCategory,

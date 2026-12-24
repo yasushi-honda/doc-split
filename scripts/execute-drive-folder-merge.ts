@@ -50,6 +50,7 @@ import {
 import { readDriveApiVersionSnapshot, verifyDriveApiVersionMatch } from './lib/driveApiVersionGate';
 import type { FileMoveManifestEntry, FolderRenameManifestEntry, ExecutionManifest } from './lib/folderMergeManifest';
 import { resolveExportCategory } from './lib/resolveExportCategory';
+import { resolveDriveCustomerName } from '../functions/src/drive/driveCustomerName';
 
 const DRIFT_RUNBOOK = `
 [precondition drift 発生時の再開手順]
@@ -230,13 +231,15 @@ async function checkFirestoreDrift(
   const documentCategory = await resolveExportCategory(db, documentTypeRaw);
   const customerId = (data.customerId as string | null | undefined) ?? null;
   let customerFurigana: string | null = null;
+  let driveFolderName: string | undefined;
   if (customerId) {
     const customerSnap = await db.doc(`masters/customers/items/${customerId}`).get();
     customerFurigana = customerSnap.exists ? ((customerSnap.data() as { furigana?: string }).furigana ?? null) : null;
+    driveFolderName = (customerSnap.data() as { driveFolderName?: string } | undefined)?.driveFolderName;
   }
   const currentHash = computeFirestoreSnapshotHash({
     careManager: (data.careManager as string | undefined) ?? '',
-    customerName: (data.customerName as string | undefined) ?? '',
+    customerName: resolveDriveCustomerName((data.customerName as string | undefined) ?? '', { driveFolderName }),
     customerId,
     customerFurigana,
     documentCategory,

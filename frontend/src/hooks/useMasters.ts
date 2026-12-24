@@ -1558,7 +1558,8 @@ async function bulkImportCustomersWithActions(
           }
           await updateDoc(docRef, { officialName })
         } else {
-          const renamed = currentName !== undefined && normalizeName(currentName) !== normalizedName
+          // 保存値そのものと比べる(正規化前の字が残る保存値は、この書込みで名前が変わる)
+          const renamed = currentName !== undefined && currentName !== normalizedName
           await updateDoc(docRef, {
             ...baseData,
             ...(officialName ? { officialName } : {}),

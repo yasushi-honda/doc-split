@@ -288,7 +288,7 @@ function CustomersMaster() {
       notes: formNotes || undefined,
       isContractEnded: formIsContractEnded,
       officialNameUpdate,
-      nameChanged: normalizeName(formName) !== normalizeName(editingCustomer.name),
+      nameChanged: normalizeName(formName) !== editingCustomer.name,
     })
     // エイリアス差分をAPI経由で同期
     const newAliases = formAliases.trim()
