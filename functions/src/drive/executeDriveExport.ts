@@ -28,8 +28,10 @@ import {
   ExportDocumentDeps,
   CustomerUnconfirmedError,
   DriveSettingsIncompleteError,
+  DriveExportPausedError,
   AmbiguousFileError,
 } from './exportDocument';
+import { FEATURE_FLAGS_DOC_PATH, isDriveExportPausedData } from '../utils/featureFlags';
 import {
   FolderCreationInProgressError,
   FolderVerificationPendingError,
@@ -84,6 +86,7 @@ export type { DriveExportErrorKind };
 export function classifyDriveExportErrorKind(error: unknown): DriveExportErrorKind {
   // transient: 時間経過で自然に解消しうる
   if (
+    error instanceof DriveExportPausedError ||
     error instanceof FolderCreationInProgressError ||
     error instanceof FolderVerificationPendingError ||
     error instanceof FolderClaimCommitError ||
@@ -185,6 +188,10 @@ export async function executeDriveExport(
     }
     const currentStatus = snap.data()?.driveExportStatus as DriveExportStatus | undefined;
     if (currentStatus !== claimFromStatus) {
+      return false;
+    }
+    // 停止中の再試行は、元のerrorを残すため状態を変えない(初回出力はexportDocument()が停止のerrorにする)
+    if (claimFromStatus !== undefined && isDriveExportPausedData((await tx.get(firestore.doc(FEATURE_FLAGS_DOC_PATH))).data())) {
       return false;
     }
     tx.update(docRef, {

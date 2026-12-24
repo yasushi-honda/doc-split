@@ -112,6 +112,7 @@ async function fetchAllCustomers(): Promise<CustomerRecord[]> {
       notes: asString(data.notes).trim(),
       aliases: Array.isArray(data.aliases) ? data.aliases.filter((a: unknown) => typeof a === 'string') : [],
       isDuplicate: data.isDuplicate === true,
+      driveFolderName: asString(data.driveFolderName).trim(),
     };
   });
 }
@@ -182,7 +183,7 @@ async function main(): Promise<void> {
     // (code-review 5巡目指摘対応、2026-07-27: furigana食い違い安全網の追加により
     // 除外理由が「完全一致サブグループ」固定のメッセージでは不正確になったため)。
     console.log(
-      `⚠️ ${excludedGroups.length}組は自動統合の対象外です(完全一致の同姓同名候補混在/isDuplicateフラグ/furigana食い違いのいずれか)。手動確認してください:`
+      `⚠️ ${excludedGroups.length}組は自動統合の対象外です(完全一致の同姓同名候補混在/isDuplicateフラグ/Driveのフォルダ名あり/furigana食い違いのいずれか)。手動確認してください:`
     );
     for (const g of excludedGroups) {
       console.log(

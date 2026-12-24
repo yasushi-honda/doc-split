@@ -223,6 +223,7 @@ DocSplitのデータはすべてCloud Firestoreに格納される。
 | isDuplicate | boolean | Yes | 同姓同名フラグ |
 | furigana | string | Yes | ふりがな（照合用） |
 | officialName | string | No | 正式表記（旧字体など）。表示用で、OCR照合・同姓同名判定には使わない。CSV取込・利用者の追加/編集で設定（ADR-0034） |
+| driveFolderName | string | No | Driveの利用者フォルダに使う氏名。フォルダの改名が済んだ利用者だけが持ち、出力は `driveFolderName ?? 書類の利用者名` を使う。`name` を変えると削除（ADR-0034） |
 | kaipokeNames | string[] | No | カイポケ取込で同じ方と確認した元の名前。取込時の本人確認にだけ使う（ADR-0035） |
 | careManagerName | string | No | 担当ケアマネジャー名 |
 | notes | string | No | 区別用補足情報（例: "北名古屋在住"） |
@@ -455,6 +456,7 @@ Google Drive連携設定（ADR-0022、Phase 1）。Gmail連携（`settings/gmail
 | multiCustomerDetection | boolean | No | 複数人記載検出機能。`faxDuplication`とは独立したフラグ（併走ステージを作れるようにするため）。有効テナントのみ`multiCustomerDetected`/`multiCustomerCount`を書き込む |
 | driveExport | boolean | No | Google Drive連携（ADR-0022）のトリガー有効化 |
 | driveExportAllowlist | string[] \| 不在 | No | Drive連携のtrigger専用allowlist。不在=制限なし、空配列=全docId拒否、詳細は `functions/src/utils/featureFlags.ts` の `getDriveExportGate()` 参照 |
+| driveExportPaused | string \| 不在 | No | 利用者フォルダ名の整理中だけ実行IDが入る。値がある間はDriveへ出力せず、書類はtransientのerrorとして残り解除後に出し直す（ADR-0034） |
 
 ### Firestoreセキュリティルール（settings共通）
 

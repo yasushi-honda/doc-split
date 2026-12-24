@@ -63,6 +63,13 @@ PR3bで決めた点(2026-12-23):
 - 同じ名前解決を `classify-drive-export-drift.ts`、`classify-drive-folder-duplicates.ts`、`investigate-caremanager-folder-duplicate.ts`、`merge-notation-duplicate-masters.ts`(引き継ぎ)にも適用
 - `scripts/rename-drive-customer-folders.ts`(dry-run既定、ログはIDと件数、認証は `execute-drive-folder-merge.ts` を再利用)
 
+PR4で変えた点(2026-12-24、decision-maker承認。下の図と、上の「出力停止」「新規の利用者」「IDなし」「統合」の記述より優先する):
+- 出力の停止は `driveExport` のOFFではなく `settings/features.driveExportPaused`(実行ID)。停止中の確認分は `error` で残り、解除後に定期リトライが出し直す。定期リトライは停止中は何もしない。実行中の処理が終わるのを10分待ってから改名する
+- 新規の利用者は、登録時に `driveFolderName` を設定せず、改名スクリプトの再実行で扱う
+- IDなし書類の「複数なら出力を止める」は実装しない。IDなしはフリガナを取得できず、`furiganaFallback: stop` では出力前に失敗する(この設定を改名の実行条件にする)
+- `driveFolderName` を持つマスターは自動統合しない(手動確認)
+- 今回の改名の対象は、今 `officialName` がある利用者。取込後は表示ファイル名を作り直してから再実行する
+
 ```mermaid
 sequenceDiagram
   participant S as 改名スクリプト

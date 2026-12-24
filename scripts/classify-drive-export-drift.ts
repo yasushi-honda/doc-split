@@ -211,6 +211,7 @@ async function main(): Promise<void> {
   // (investigate-caremanager-folder-duplicate.ts等と同型の対策)。
   const { getDriveSettings, getDriveClient } = await import('../functions/src/utils/driveAuth');
   const { resolveFolderSegments } = await import('../functions/src/drive/folderPath');
+  const { resolveDriveCustomerName } = await import('../functions/src/drive/driveCustomerName');
   const { resolveExistingChildFile, AmbiguousChildFolderError } = await import(
     '../functions/src/drive/childFolderResolver'
   );
@@ -286,16 +287,16 @@ async function main(): Promise<void> {
   console.log('---');
 
   // customerFurigana/masterName はcustomerIdごとにmemoize(同一顧客のdocumentが多数あるため)
-  const customerCache = new Map<string, { furigana: string | undefined; masterName: string | null }>();
+  const customerCache = new Map<string, { furigana: string | undefined; masterName: string | null; driveFolderName?: string }>();
   async function getCustomerInfo(
     customerId: string | null | undefined
-  ): Promise<{ furigana: string | undefined; masterName: string | null }> {
+  ): Promise<{ furigana: string | undefined; masterName: string | null; driveFolderName?: string }> {
     if (!customerId) return { furigana: undefined, masterName: null };
     const cached = customerCache.get(customerId);
     if (cached) return cached;
     const snap = await db.doc(`${MASTER_PATHS_CUSTOMERS}/${customerId}`).get();
     const master = snap.exists ? (snap.data() as CustomerMaster) : undefined;
-    const result = { furigana: master?.furigana, masterName: master?.name ?? null };
+    const result = { furigana: master?.furigana, masterName: master?.name ?? null, driveFolderName: master?.driveFolderName };
     customerCache.set(customerId, result);
     return result;
   }
@@ -422,7 +423,7 @@ async function main(): Promise<void> {
       }
 
       // 2. 顧客未確定チェック(exportDocument.tsの実際のガードと同一)
-      const { furigana: customerFurigana, masterName: customerMasterName } = await getCustomerInfo(doc.customerId);
+      const { furigana: customerFurigana, masterName: customerMasterName, driveFolderName } = await getCustomerInfo(doc.customerId);
       if (await isCustomerUnconfirmed(doc, { firestore: db, customerMasterName })) {
         recordBlocked('customer-unconfirmed');
         continue;
@@ -432,7 +433,7 @@ async function main(): Promise<void> {
       const category = await getCategory(doc.documentType);
       const docInput: FolderPathDocInput = {
         careManagerName: doc.careManager ?? '',
-        customerName: doc.customerName,
+        customerName: resolveDriveCustomerName(doc.customerName, { driveFolderName }),
         customerFurigana,
         documentCategory: category || doc.documentType,
         documentType: doc.documentType,

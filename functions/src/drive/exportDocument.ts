@@ -50,6 +50,8 @@ import type { Document, CustomerMaster, DriveFolderTemplate } from '../../../sha
 import { buildCustomerUnconfirmedMessage } from './customerUnconfirmedMessage';
 import { buildOfficialNameResolver } from '../../../shared/customerOfficialName';
 import { isCustomerUnconfirmed } from './customerAmbiguityGate';
+import { resolveDriveCustomerName } from './driveCustomerName';
+import { isDriveExportPaused } from '../utils/featureFlags';
 
 const db = admin.firestore();
 const storage = admin.storage();
@@ -107,6 +109,17 @@ export class CustomerUnconfirmedError extends Error {
   constructor(customerName: string) {
     super(buildCustomerUnconfirmedMessage(customerName));
     this.name = 'CustomerUnconfirmedError';
+  }
+}
+
+/**
+ * フォルダ名の整理中(ADR-0034)。時間が経てば解消するためtransientで、定期リトライが出し直す。
+ * 文面はエラー一覧にそのまま出る。
+ */
+export class DriveExportPausedError extends Error {
+  constructor() {
+    super('フォルダ名の整理中のため一時停止しています。自動で再開します');
+    this.name = 'DriveExportPausedError';
   }
 }
 
@@ -332,6 +345,10 @@ export async function exportDocument(
   }
   const doc = docSnap.data() as Document;
 
+  if (await isDriveExportPaused(firestore)) {
+    throw new DriveExportPausedError();
+  }
+
   // 元の並び(settings確認が最初)を維持する: 顧客確定ゲート導入前はここでgetDriveSettings()
   // を呼んでいた。並行実行の所有権テスト(executeDriveExportIntegration.test.tsの「並行実行」
   // 系)はexportDocument()内のawaitの相対位置に依存した厳密なタイミングを前提にしており、
@@ -352,12 +369,14 @@ export async function exportDocument(
   let customerFurigana: string | undefined;
   let customerMasterName: string | null = null;
   let officialName: string | undefined;
+  let folderCustomerName = doc.customerName;
   if (doc.customerId) {
     const customerSnap = await firestore.doc(`${MASTER_PATHS.customers}/${doc.customerId}`).get();
     const customerMaster = customerSnap.data() as CustomerMaster | undefined;
     customerFurigana = customerMaster?.furigana;
     customerMasterName = customerMaster?.name ?? null;
     if (customerMaster) {
+      folderCustomerName = resolveDriveCustomerName(doc.customerName, customerMaster);
       // エラー文の表示用(ADR-0034)。照合・フォルダ名には使わない
       officialName = buildOfficialNameResolver([{ ...customerMaster, id: doc.customerId }])(
         doc.customerId,
@@ -390,7 +409,7 @@ export async function exportDocument(
 
   const docInput: FolderPathDocInput = {
     careManagerName: doc.careManager ?? '',
-    customerName: doc.customerName,
+    customerName: folderCustomerName,
     customerFurigana,
     // masters側にcategory未設定/該当マスターなしの場合はdocumentType(書類種別)へフォールバック
     // する(#338同型、categoryはmasters実データでも欠損しうる)。既存の成功エクスポートが

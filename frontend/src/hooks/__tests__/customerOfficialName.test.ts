@@ -161,3 +161,36 @@ describe('CSV取込の照合', () => {
     expect(row?.csvData.originalName).toBe('澤村惠')
   })
 })
+
+describe('Driveの利用者フォルダ名(driveFolderName、ADR-0034 PR4)', () => {
+  const base = { id: 'cust-1', furigana: 'サワムラメグミ', isDuplicate: false }
+
+  async function update(extra: { name: string; nameChanged?: boolean }) {
+    const { result } = renderHook(() => useUpdateCustomer(), { wrapper })
+    await act(async () => {
+      await result.current.mutateAsync({ ...base, ...extra })
+    })
+    return mockUpdateDoc.mock.calls[0]?.[1] as Record<string, unknown>
+  }
+
+  it('名前を変えた保存では消す', async () => {
+    expect((await update({ name: '沢村花', nameChanged: true })).driveFolderName).toBe('DELETE')
+  })
+
+  it('名前を変えない保存では送らない', async () => {
+    expect('driveFolderName' in (await update({ name: '沢村恵' }))).toBe(false)
+  })
+
+  const data = { name: '沢村恵', furigana: '' }
+
+  it('CSVの上書きで名前が変わる行は消す', async () => {
+    mockGetDocs.mockResolvedValue(snapshotOf([{ id: 'cust-1', data: { name: '鈴木花子' } }]))
+    await bulkImport([{ data, existingId: 'cust-1', action: 'overwrite' }])
+    expect(mockUpdateDoc.mock.calls[0]?.[1]).toMatchObject({ driveFolderName: 'DELETE' })
+  })
+
+  it('CSVの上書きで名前が同じ行は送らない', async () => {
+    await bulkImport([{ data, existingId: 'cust-1', action: 'overwrite' }])
+    expect('driveFolderName' in (mockUpdateDoc.mock.calls[0]?.[1] as object)).toBe(false)
+  })
+})

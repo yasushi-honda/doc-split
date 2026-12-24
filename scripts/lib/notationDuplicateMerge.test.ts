@@ -389,3 +389,12 @@ test('resolveInitialCareManagerName/resolveFinalCareManagerNameの乖離: careMa
 
   assert.notEqual(initial, final, '既に書類へ書き込み済みのinitial値とcanonicalマスターへ反映されるfinal値が乖離する(呼出元が再補正すべきケース)');
 });
+
+test('Driveのフォルダ名を持つマスターを含む組は、自動統合の対象外にする', () => {
+  const customers = [
+    customer({ id: 'a', name: '沢村 恵', driveFolderName: '澤村恵' }),
+    customer({ id: 'b', name: '沢村恵' }),
+  ];
+  assert.deepEqual(groupNotationDuplicates(customers), []);
+  assert.equal(findExcludedNotationGroups(customers).length, 1);
+});

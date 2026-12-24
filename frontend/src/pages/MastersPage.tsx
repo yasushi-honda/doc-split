@@ -83,6 +83,7 @@ const editErrorMessage = (error: unknown) => {
 type AnyCSVData = CustomerCSVRow | OfficeCSVRow | CareManagerCSVRow | DocumentTypeCSVRow
 import { downloadCsvTemplate } from '@/lib/csvTemplates'
 import { resolveOfficialNameUpdate } from '@/lib/officialName'
+import { normalizeName } from '@/lib/textNormalizer'
 import {
   downloadCustomersCsv,
   downloadOfficesCsv,
@@ -287,6 +288,7 @@ function CustomersMaster() {
       notes: formNotes || undefined,
       isContractEnded: formIsContractEnded,
       officialNameUpdate,
+      nameChanged: normalizeName(formName) !== normalizeName(editingCustomer.name),
     })
     // エイリアス差分をAPI経由で同期
     const newAliases = formAliases.trim()

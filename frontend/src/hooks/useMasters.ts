@@ -255,6 +255,7 @@ interface UpdateCustomerParams {
   notes?: string
   isContractEnded?: boolean
   officialNameUpdate?: OfficialNameUpdate // 未指定・keepは正式表記を変えない
+  nameChanged?: boolean // 名前を変える保存。Driveのフォルダ名(driveFolderName)を引き継がない
 }
 
 async function updateCustomer(params: UpdateCustomerParams): Promise<void> {
@@ -280,6 +281,10 @@ async function updateCustomer(params: UpdateCustomerParams): Promise<void> {
     data.officialName = params.officialNameUpdate.value
   } else if (params.officialNameUpdate?.type === 'clear') {
     data.officialName = deleteField()
+  }
+  // 改姓・誤字修正の後は、新しい名前のフォルダへ出力する(ADR-0034)
+  if (params.nameChanged) {
+    data.driveFolderName = deleteField()
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   await updateDoc(docRef, data as any)
@@ -1553,8 +1558,13 @@ async function bulkImportCustomersWithActions(
           }
           await updateDoc(docRef, { officialName })
         } else {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          await updateDoc(docRef, { ...baseData, ...(officialName ? { officialName } : {}) } as any)
+          const renamed = currentName !== undefined && normalizeName(currentName) !== normalizedName
+          await updateDoc(docRef, {
+            ...baseData,
+            ...(officialName ? { officialName } : {}),
+            ...(renamed ? { driveFolderName: deleteField() } : {}),
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          } as any)
         }
         overwritten++
       } else {

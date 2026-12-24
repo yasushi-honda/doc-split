@@ -12,7 +12,7 @@
 
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import * as admin from 'firebase-admin';
-import { isDriveExportEnabled } from '../utils/featureFlags';
+import { isDriveExportEnabled, isDriveExportPaused } from '../utils/featureFlags';
 import { executeDriveExport } from './executeDriveExport';
 import type { ExportDocumentDeps } from './exportDocument';
 import type { DriveExportStatus } from '../../../shared/types';
@@ -29,7 +29,7 @@ export class DriveExportNotRetryableError extends Error {
     this.name = 'DriveExportNotRetryableError';
   }
   /** 'split': 分割元のためDrive出力の対象外(エラー状態でも再試行できない)。それ以外は不在または非エラー状態 */
-  reason: 'split' | 'not_retryable' = 'not_retryable';
+  reason: 'split' | 'paused' | 'not_retryable' = 'not_retryable';
 }
 
 export interface RetryDriveExportResult {
@@ -55,6 +55,8 @@ export async function retryDriveExportCore(
     const snap = await firestore.doc(`documents/${docId}`).get();
     if (snap.data()?.status === 'split') {
       err.reason = 'split';
+    } else if (await isDriveExportPaused(firestore)) {
+      err.reason = 'paused';
     }
     throw err;
   }
@@ -104,6 +106,12 @@ export const retryDriveExport = onCall(
           throw new HttpsError(
             'failed-precondition',
             '分割済みの書類はDrive出力の対象外のため、リトライできません'
+          );
+        }
+        if (error.reason === 'paused') {
+          throw new HttpsError(
+            'failed-precondition',
+            'フォルダ名の整理中のため一時停止しています。自動で再開します'
           );
         }
         throw new HttpsError(

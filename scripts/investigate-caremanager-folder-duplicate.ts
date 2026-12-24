@@ -88,6 +88,7 @@ async function main(): Promise<void> {
   // (measure-summary-cost.ts / verify-candidate-extraction-document-level.ts と同型の対策)。
   const { getDriveSettings, getDriveClient } = await import('../functions/src/utils/driveAuth');
   const { resolveFolderSegments } = await import('../functions/src/drive/folderPath');
+  const { resolveDriveCustomerName } = await import('../functions/src/drive/driveCustomerName');
   const { SUPPORTS_ALL_DRIVES, escapeQueryValue } = await import('../functions/src/drive/driveApiConstants');
   type FolderPathDocInput = import('../functions/src/drive/folderPath').FolderPathDocInput;
 
@@ -138,6 +139,7 @@ async function main(): Promise<void> {
 
   const drive: drive_v3.Drive = await getDriveClient();
   const customerFuriganaCache = new Map<string, string | undefined>();
+  const customerFolderNameCache = new Map<string, string | undefined>();
 
   async function getCustomerFurigana(customerId: string | null | undefined): Promise<string | undefined> {
     if (!customerId) return undefined;
@@ -145,6 +147,7 @@ async function main(): Promise<void> {
     const snap = await db.doc(`${MASTER_PATHS_CUSTOMERS}/${customerId}`).get();
     const furigana = snap.exists ? (snap.data() as CustomerMaster).furigana : undefined;
     customerFuriganaCache.set(customerId, furigana);
+    customerFolderNameCache.set(customerId, (snap.data() as CustomerMaster | undefined)?.driveFolderName);
     return furigana;
   }
 
@@ -202,7 +205,9 @@ async function main(): Promise<void> {
 
     const docInput: FolderPathDocInput = {
       careManagerName: doc.careManager ?? '',
-      customerName: doc.customerName,
+      customerName: resolveDriveCustomerName(doc.customerName, {
+        driveFolderName: customerFolderNameCache.get(doc.customerId ?? ''),
+      }),
       customerFurigana,
       documentCategory: doc.category || doc.documentType,
       documentType: doc.documentType,
