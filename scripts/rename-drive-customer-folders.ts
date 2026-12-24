@@ -6,6 +6,7 @@
  *   --execute   EXEC_ARGS_JSON {"customerIds":[...]} の利用者だけを改名する。
  *               中断した実行の引き継ぎは {"customerIds":[...],"resumeRunId":"..."}
  *   --rollback  EXEC_ARGS_JSON {"runId":"..."} の実行を戻す
+ *   --release   EXEC_ARGS_JSON {"runId":"...","force":true} 停止だけを解除する(手動の確認後)
  *
  * 書込み中は settings/features.driveExportPaused に実行IDを入れてDrive出力を止め、実行中の処理が
  * 終わる10分を待つ。失敗した利用者を戻せない場合は停止を残す(--rollback か resumeRunId で解消する)。
@@ -53,7 +54,13 @@ if (!projectId) {
   console.error('FIREBASE_PROJECT_ID を設定してください');
   process.exit(1);
 }
-const mode = process.argv.includes('--rollback') ? 'rollback' : process.argv.includes('--execute') ? 'execute' : 'dry-run';
+const mode = process.argv.includes('--rollback')
+  ? 'rollback'
+  : process.argv.includes('--release')
+    ? 'release'
+    : process.argv.includes('--execute')
+      ? 'execute'
+      : 'dry-run';
 if (mode !== 'dry-run' && !WRITABLE_PROJECTS.includes(projectId)) {
   console.error(`書込みは ${WRITABLE_PROJECTS.join(' / ')} だけで実行できます`);
   process.exit(1);
@@ -63,6 +70,7 @@ const args = JSON.parse(process.env.EXEC_ARGS_JSON || '{}') as {
   resumeRunId?: string;
   runId?: string;
   waitSeconds?: number;
+  force?: boolean;
 };
 
 admin.initializeApp({ projectId });
@@ -268,7 +276,14 @@ function ports(ctx: Context, runId: string): RenamePorts {
       return (await listCustomerFolders(ctx)).some((f) => f.name === name);
     },
     async getName(id) {
-      return (await ctx.drive.files.get({ fileId: id, fields: 'name', supportsAllDrives: true })).data.name ?? null;
+      try {
+        const res = await ctx.drive.files.get({ fileId: id, fields: 'name, trashed', supportsAllDrives: true });
+        return res.data.trashed ? null : (res.data.name ?? null);
+      } catch (error) {
+        const e = error as { status?: number; code?: number };
+        if (e.status === 404 || e.code === 404) return null;
+        throw error;
+      }
     },
     async rename(id, name) {
       await ctx.drive.files.update({ fileId: id, requestBody: { name }, fields: 'id', supportsAllDrives: true });
@@ -348,7 +363,8 @@ async function dryRun(ctx: Context): Promise<void> {
     const result = await planOne(ctx, master, masters, folders);
     const { plan } = result;
     idless += result.idlessDocs;
-    const key = plan.kind === 'skip' ? `skip:${plan.reason}` : plan.kind;
+    const setOnly = plan.kind === 'apply' && plan.folders.length === 0 && plan.files.length === 0;
+    const key = plan.kind === 'skip' ? `skip:${plan.reason}` : setOnly ? 'apply(欄の設定だけ)' : plan.kind;
     byResult.set(key, [...(byResult.get(key) ?? []), master.id]);
     if (plan.kind !== 'skip') unresolved += plan.unresolvedFiles;
     if (plan.kind === 'apply') {
@@ -368,6 +384,7 @@ async function loadRecords(runId: string): Promise<StoredRecord[]> {
 
 async function revertRecords(ctx: Context, runId: string, records: StoredRecord[]): Promise<void> {
   for (const record of records) {
+    console.log(`  戻します: ${record.customerId}`);
     await revertCustomer(record, ports(ctx, runId));
     await ports(ctx, runId).finishRecord(record.customerId, 'reverted');
     console.log(`  戻しました: ${record.customerId}`);
@@ -419,6 +436,7 @@ async function execute(ctx: Context): Promise<void> {
           files: plan.files,
           folderName: plan.folderName,
           newFolderName: plan.newFolderName,
+          newFolderExisted: plan.newFolderExisted,
         },
         ports(ctx, runId)
       );
@@ -451,13 +469,38 @@ async function rollback(ctx: Context): Promise<void> {
     throw error;
   }
   // 失敗した場合は停止を残す
-  await revertRecords(ctx, args.runId, selectForRollback(await loadRecords(args.runId), args.customerIds));
-  await releaseIfFinished(args.runId, pauseId);
+  const records = selectForRollback(await loadRecords(args.runId), args.customerIds);
+  try {
+    await revertRecords(ctx, args.runId, records);
+    await releaseIfFinished(args.runId, pauseId);
+  } catch (error) {
+    // 途中の記録が無ければ何も書いていないので、この実行で止めた停止は解除する
+    if (!inherited && selectUnfinished(await loadRecords(args.runId)).length === 0) await releasePause(pauseId);
+    else console.error('Drive出力は停止したままです。--rollback をもう一度実行するか、確認のうえ --release を実行してください');
+    throw error;
+  }
   console.log('巻き戻しが終わりました(停止は解除)');
+}
+
+/**
+ * 自動では解消できない状態から抜けるための手動の解除。未完了の利用者を出し、
+ * その利用者を確認した後に {"force":true} を付けて実行する。
+ */
+async function release(): Promise<void> {
+  if (!args.runId) throw new PreconditionError('EXEC_ARGS_JSON の runId が必要です');
+  const unfinished = selectUnfinished(await loadRecords(args.runId)).map((r) => r.customerId);
+  console.log(`未完了の利用者: ${unfinished.length}人 ${unfinished.join(',')}`);
+  if (unfinished.length > 0 && !args.force) {
+    throw new PreconditionError('未完了が残っています。確認のうえ解除する場合は force を指定してください');
+  }
+  await releasePause(args.runId);
+  await releasePause(`rollback-${args.runId}`);
+  console.log('停止を解除しました');
 }
 
 async function main(): Promise<void> {
   console.log(`プロジェクト: ${projectId} / モード: ${mode}`);
+  if (mode === 'release') return release();
   const ctx = await loadContext();
   if (mode === 'dry-run') return dryRun(ctx);
   await assertExecutable(ctx);

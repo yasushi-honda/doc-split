@@ -78,6 +78,7 @@ export interface ApplyPlan {
   /** driveFolderName の変更前後。undefinedは欄なし */
   folderName: { from: string | undefined; to: string | undefined };
   newFolderName: string;
+  newFolderExisted: boolean;
   unresolvedFiles: number;
 }
 
@@ -164,5 +165,13 @@ export function planCustomerRename(input: RenameInput): CustomerPlan {
   if (renames.length === 0 && files.length === 0 && folderName.from === folderName.to) {
     return { kind: 'unchanged', unresolvedFiles };
   }
-  return { kind: 'apply', folders: renames, files, folderName, newFolderName: newName, unresolvedFiles };
+  return {
+    kind: 'apply',
+    folders: renames,
+    files,
+    folderName,
+    newFolderName: newName,
+    newFolderExisted: customerFolders.some((f) => f.name === newName),
+    unresolvedFiles,
+  };
 }

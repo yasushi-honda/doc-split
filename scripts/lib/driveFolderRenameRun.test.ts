@@ -26,6 +26,8 @@ function fake(
     current?: string;
     savedName?: string;
     createdSince?: boolean;
+    furigana?: string;
+    deleted?: string;
   } = {}
 ) {
   const names = new Map([['F1', 'サ　沢村恵'], ['f1', 'a_沢村恵.pdf']]);
@@ -35,12 +37,16 @@ function fake(
   const statuses: string[] = [];
   const ports: RenamePorts = {
     saveRecord: async (r) => void saved.push(r),
-    getMaster: async () => ({ ...record.expected, name: options.savedName ?? record.expected.name, driveFolderName: folderName }),
+    getMaster: async () => ({
+      name: options.savedName ?? record.expected.name,
+      furigana: options.furigana ?? record.expected.furigana,
+      driveFolderName: folderName,
+    }),
     startRevert: async () => void statuses.push('reverting'),
     hasFolderNamed: async () => !!options.createdSince,
     finishRecord: async (_id, status) => void statuses.push(status),
     verify: async () => !options.unverified,
-    getName: async (id) => names.get(id) ?? null,
+    getName: async (id) => (options.deleted === id ? null : (names.get(id) ?? null)),
     rename: async (id, name) => {
       if (options.fail === id) throw new Error('drive failure');
       names.set(id, name);
@@ -174,4 +180,32 @@ test('巻き戻し: 欄だけ設定した後に新名のフォルダができて
   const f = fake({ current: '澤村惠', createdSince: true });
   await assert.rejects(revertCustomer({ ...record, folders: [], files: [], newFolderName: 'サ　澤村惠' }, f.ports), /folder-conflict/);
   assert.equal(f.folderName(), '澤村惠');
+});
+
+test('フリガナが後から変わっていても、Driveと欄は揃えて戻す', async () => {
+  const f = fake({ current: '澤村惠', furigana: 'サワムラ メグミ' });
+  f.names.set('F1', 'サ　澤村惠');
+  await revertCustomer(record, f.ports);
+  assert.equal(f.names.get('F1'), 'サ　沢村恵');
+  assert.equal(f.folderName(), undefined);
+});
+
+test('欄を消した改名の後で保存名が変わっていたら、古い欄の値は書き戻さない', async () => {
+  const cleared = { ...record, folderName: { from: '澤村惠', to: undefined } };
+  const f = fake({ savedName: '沢村花' });
+  await revertCustomer(cleared, f.ports);
+  assert.equal(f.folderName(), undefined);
+});
+
+test('削除されたファイルは飛ばして戻す', async () => {
+  const f = fake({ current: '澤村惠', deleted: 'f1' });
+  f.names.set('F1', 'サ　澤村惠');
+  await revertCustomer(record, f.ports);
+  assert.equal(f.folderName(), undefined);
+});
+
+test('新名のフォルダが計画の時点からあった利用者は、そのフォルダを理由に中断しない', async () => {
+  const f = fake({ current: '澤村惠', createdSince: true });
+  await revertCustomer({ ...record, folders: [], files: [], newFolderName: 'サ　澤村惠', newFolderExisted: true }, f.ports);
+  assert.equal(f.folderName(), undefined);
 });

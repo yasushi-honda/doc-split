@@ -20,6 +20,8 @@ export interface RenameRecord {
   folderName: { from: string | undefined; to: string | undefined };
   /** 改名後の利用者フォルダ名。欄だけを設定した利用者の巻き戻しで、後から作られたフォルダを探す */
   newFolderName?: string;
+  /** 計画の時点で新名のフォルダがあった(先に手で改名した場合など)。後からできた扱いにしない */
+  newFolderExisted?: boolean;
 }
 
 /** pendingは適用の途中、revertingは巻き戻しの途中。どちらかが残る間は、一時停止を解除しない */
@@ -111,10 +113,17 @@ export async function revertCustomer(record: RenameRecord, ports: RenamePorts): 
   const current = master.driveFolderName || undefined;
   // 欄なし(undefined)は、名前の変更で画面が消した場合。Driveは戻し、欄は書かない
   if (from !== to && current !== from && current !== to && current !== undefined) throw new RevertError('master-changed');
-  // 保存名やフリガナが後から変わっていたら、古い欄の値を書き戻さない
-  const unchanged = master.name === record.expected.name && master.furigana === record.expected.furigana;
+  // 欄を消した改名(正式表記の削除)の後に保存名が変わった場合だけは、古い値を書き戻さない。
+  // 欄がある改名は、名前の変更で画面が欄を消すので current !== to になる
+  const stale = to === undefined && master.name !== record.expected.name;
   // 欄だけを設定した利用者は、その後の出力で新しいフォルダができていたら戻さない
-  if (record.folders.length === 0 && from !== to && record.newFolderName && (await ports.hasFolderNamed(record.newFolderName))) {
+  if (
+    record.folders.length === 0 &&
+    from !== to &&
+    record.newFolderName &&
+    !record.newFolderExisted &&
+    (await ports.hasFolderNamed(record.newFolderName))
+  ) {
     throw new RevertError('folder-conflict');
   }
   for (const folder of record.folders) {
@@ -132,9 +141,8 @@ export async function revertCustomer(record: RenameRecord, ports: RenamePorts): 
   for (const file of record.files) {
     if ((await ports.getName(file.id)) === file.newName) await ports.rename(file.id, file.oldName);
   }
-  if (from === to || current !== to || !unchanged) return;
-  const guard = { driveFolderName: to, name: record.expected.name, furigana: record.expected.furigana };
-  if (!(await ports.setFolderName(record.customerId, from, guard))) {
+  if (from === to || current !== to || stale) return;
+  if (!(await ports.setFolderName(record.customerId, from, { driveFolderName: to }))) {
     throw new RevertError('master-changed');
   }
 }
