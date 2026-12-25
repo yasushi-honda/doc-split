@@ -436,7 +436,7 @@ cocoro/kanameから、書類（ケアプラン・医療・介護保険証等）�
 
 ## 🔄 中断点（in-flight）
 
-**2026-12-25**: kanameoneのDrive改名が完了した(停止は解除済み)。部分着手のタスクはない。**次の一手**: 先方への返信文(相談⑤)をdecision-makerが確認して送付し、先方のカイポケCSV取込の連絡を待つ。検証コマンド: `gh pr list --state open` / `rename-drive-customer-folders`のdry-run。詳細はLATEST.md冒頭。以下は以前の記録。
+**2026-12-25**: kanameoneのDrive改名が完了した(停止は解除済み)。部分着手のタスクはない。先方への返信(相談⑤)は2026-12-25にdecision-makerが送付済み。**次の一手**: 先方のカイポケCSV取込の連絡を待ち、届いたら`backfill-display-filename --official-name`のdry-run→承認→実行、続けて改名を再実行する。検証コマンド: `gh pr list --state open` / `rename-drive-customer-folders`のdry-run。詳細はLATEST.md冒頭。以下は以前の記録。
 
 **2026-12-24**: PR4は実装・マージ済みで、kanameoneの改名は1人だけ実行した(停止は解除済み)。**次の一手**: decision-makerの「改名を実行」を受けて、`gh workflow run run-ops-script.yml -f environment=kanameone -f script=rename-drive-customer-folders`(dry-run)で対象を確認し、`apply`の利用者IDを`--execute`に`exec_args_json={"customerIds":[...]}`で指定する。**中断点の注意**: 停止が残った場合は`--rollback`か`--execute`の`resumeRunId`、確認後の手動解除は`--release`。検証コマンド: `gh pr list --state open` / 上のdry-run。詳細はLATEST.md冒頭。以下は以前の記録。
 
