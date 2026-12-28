@@ -79,7 +79,9 @@ echo ""
 # ==================================================
 # 各メトリクスを "名前|説明|ログフィルタ" で定義
 METRICS=(
-  "searchindex_oom|ondocumentwritesearchindex memory limit exceeded (#220, #217/PR #218, #936でcloud_run_revisionへ修正)|resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"ondocumentwritesearchindex\" AND textPayload:\"Memory limit exceeded\""
+  # 全関数のメモリ超過。文言は "Memory limit of 512 MiB exceeded with ..." で数値が挟まるため、2つの部分一致に分ける
+  # (旧 searchindex_oom は "Memory limit exceeded" を条件にしており一致せず、発報しなかった)。
+  "function_oom|Cloud Run functions/services のメモリ超過(全関数対象)|resource.type=\"cloud_run_revision\" AND textPayload:\"Memory limit of\" AND textPayload:\"exceeded\""
   "ocr_page_truncated|OCR per-page text truncated (#220, Issue #205, #936でcloud_run_revisionへ修正)|resource.type=\"cloud_run_revision\" AND textPayload=~\"\\\\[OCR\\\\].*text truncated\""
   "ocr_aggregate_truncated|OCR aggregate pageResults truncated (#220, Issue #205, #936でcloud_run_revisionへ修正)|resource.type=\"cloud_run_revision\" AND textPayload=~\"\\\\[OCR\\\\] Aggregate pageResults truncated\""
   "summary_truncated|summary generation truncated (#220, Issue #209, #936でcloud_run_revisionへ修正)|resource.type=\"cloud_run_revision\" AND textPayload=~\"\\\\[Summary\\\\] truncated\""
@@ -207,7 +209,7 @@ trap 'rm -rf "$TMPDIR"' EXIT
 
 for template in "$TEMPLATE_DIR"/alert-*.yaml; do
   TEMPLATE_NAME="$(basename "$template" .yaml)"
-  # alert-searchindex-oom.yaml → "[kanameone] searchindex_oom..."
+  # alert-function-oom.yaml → "[kanameone] function_oom..."
   # displayName マッチで既存確認する
   POLICY_FILE="$TMPDIR/$TEMPLATE_NAME.yaml"
 
@@ -239,6 +241,34 @@ done
 echo ""
 
 # ==================================================
+# 廃止した metric / alert policy の削除
+# ==================================================
+# 置き換え先を作成した後に実行する(途中で失敗しても監視が空白にならない)。
+# このスクリプトが作ったポリシー(user_labels)のうち、廃止 metric を参照するものだけを消す。
+RETIRED_METRICS=(searchindex_oom)
+EXISTING_METRICS="$(list_names logging metrics list --project="$PROJECT_ID" --format="value(name)")"
+for retired in "${RETIRED_METRICS[@]}"; do
+  RETIRED_POLICIES="$(list_names alpha monitoring policies list \
+    --project="$PROJECT_ID" \
+    --filter="userLabels.source=\"docsplit-monitoring-setup\" AND displayName:\"] $retired:\"" \
+    --format="value(name)")"
+  while IFS= read -r policy; do
+    [ -n "$policy" ] || continue
+    echo "${DRY}廃止ポリシーを削除: $retired ($policy)"
+    if [ -z "$DRY" ]; then
+      gcloud alpha monitoring policies delete "$policy" --project="$PROJECT_ID" --quiet
+    fi
+  done <<< "$RETIRED_POLICIES"
+  if grep -qxF "$retired" <<< "$EXISTING_METRICS"; then
+    echo "${DRY}廃止 metric を削除: $retired"
+    if [ -z "$DRY" ]; then
+      gcloud logging metrics delete "$retired" --project="$PROJECT_ID" --quiet
+    fi
+  fi
+done
+echo ""
+
+# ==================================================
 # 5. 設定確認サマリー
 # ==================================================
 if [ -z "$DRY" ]; then
@@ -247,7 +277,7 @@ if [ -z "$DRY" ]; then
   echo "メトリクス:"
   gcloud logging metrics list \
     --project="$PROJECT_ID" \
-    --filter="name=(searchindex_oom OR ocr_page_truncated OR ocr_aggregate_truncated OR summary_truncated OR search_index_silent_failure OR drive_folder_divergent OR drive_folder_divergent_record_failed OR claim_divergent_backlog_stale OR processocr_completed OR processocr_error OR search_index_token_skipped OR search_index_write_failed OR processocr_request_timeout OR summary_manual_requested OR summary_manual_result OR summary_language_mix OR summary_batch_fatal)" \
+    --filter="name=(function_oom OR ocr_page_truncated OR ocr_aggregate_truncated OR summary_truncated OR search_index_silent_failure OR drive_folder_divergent OR drive_folder_divergent_record_failed OR claim_divergent_backlog_stale OR processocr_completed OR processocr_error OR search_index_token_skipped OR search_index_write_failed OR processocr_request_timeout OR summary_manual_requested OR summary_manual_result OR summary_language_mix OR summary_batch_fatal)" \
     --format="table(name,description.segment(0,60))"
   echo ""
   echo "アラートポリシー:"

@@ -7,7 +7,7 @@ Cloud Monitoring アラートポリシーの YAML テンプレート。
 
 | ファイル | メトリクス | 閾値 | 根拠 |
 |---|---|---|---|
-| `alert-searchindex-oom.yaml` | `searchindex_oom` | 1 件 / 1h | 過去30日実績 0 件 (PR #218)。発生即異常 |
+| `alert-function-oom.yaml` | `function_oom` | 1 件 / 1h(関数ごと) | 全関数のメモリ超過。旧 `searchindex_oom` は条件の文言が実ログと一致せず発報しなかったため置き換えた。kanameone の過去30日のログに一致することを確認 |
 | `alert-ocr-page-truncated.yaml` | `ocr_page_truncated` | 3 件 / 1日 | 過去30日実績 2 件 (0.067件/日) の約45倍余裕 |
 | `alert-ocr-aggregate-truncated.yaml` | `ocr_aggregate_truncated` | 1 件 / 1日 | 過去30日実績 0 件。per-page 二段目発動は異常 |
 | `alert-summary-truncated.yaml` | `summary_truncated` | 1 件 / 1日 | Issue #209 再発指標 |
