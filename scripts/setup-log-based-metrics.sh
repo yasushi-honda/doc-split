@@ -244,24 +244,30 @@ echo ""
 # 廃止した metric / alert policy の削除
 # ==================================================
 # 置き換え先を作成した後に実行する(途中で失敗しても監視が空白にならない)。
-# このスクリプトが作ったポリシー(user_labels)のうち、廃止 metric を参照するものだけを消す。
+# 表示名は手で変えられるため、条件が参照している metric で判定する。このスクリプトが作ったポリシー
+# (user_labels)だけを消し、ほかのポリシーが参照している場合は metric を残す。
 RETIRED_METRICS=(searchindex_oom)
 EXISTING_METRICS="$(list_names logging metrics list --project="$PROJECT_ID" --format="value(name)")"
 for retired in "${RETIRED_METRICS[@]}"; do
-  # displayName の部分一致は gcloud の --filter に頼らない(演算子の評価が変更予定と警告される)
-  OWN_POLICIES="$(list_names alpha monitoring policies list \
+  ALL_POLICIES="$(list_names alpha monitoring policies list \
     --project="$PROJECT_ID" \
-    --filter="userLabels.source=\"docsplit-monitoring-setup\"" \
-    --format="value(name,displayName)")"
-  RETIRED_POLICIES="$(awk -F'\t' -v key="] $retired:" 'index($2, key) {print $1}' <<< "$OWN_POLICIES")"
-  while IFS= read -r policy; do
+    --format="value(name,userLabels.source,conditions)")"
+  # 出力は 名前<TAB>source<TAB>条件。metric 名の後ろが続く別の metric には一致させない
+  REFERENCING="$(awk -F'\t' -v re="user/$retired([^a-z0-9_]|$)" '$3 ~ re {print $1 "\t" $2}' <<< "$ALL_POLICIES")"
+  keep_metric=""
+  while IFS=$'\t' read -r policy source; do
     [ -n "$policy" ] || continue
+    if [ "$source" != "docsplit-monitoring-setup" ]; then
+      echo "⚠ $retired を別のポリシーが参照しています。手動で確認してください: $policy"
+      keep_metric=1
+      continue
+    fi
     echo "${DRY}廃止ポリシーを削除: $retired ($policy)"
     if [ -z "$DRY" ]; then
       gcloud alpha monitoring policies delete "$policy" --project="$PROJECT_ID" --quiet
     fi
-  done <<< "$RETIRED_POLICIES"
-  if grep -qxF "$retired" <<< "$EXISTING_METRICS"; then
+  done <<< "$REFERENCING"
+  if [ -z "$keep_metric" ] && grep -qxF "$retired" <<< "$EXISTING_METRICS"; then
     echo "${DRY}廃止 metric を削除: $retired"
     if [ -z "$DRY" ]; then
       gcloud logging metrics delete "$retired" --project="$PROJECT_ID" --quiet
