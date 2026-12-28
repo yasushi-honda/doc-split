@@ -79,7 +79,9 @@ echo ""
 # ==================================================
 # 各メトリクスを "名前|説明|ログフィルタ" で定義
 METRICS=(
-  "searchindex_oom|ondocumentwritesearchindex memory limit exceeded (#220, #217/PR #218, #936でcloud_run_revisionへ修正)|resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"ondocumentwritesearchindex\" AND textPayload:\"Memory limit exceeded\""
+  # 全関数のメモリ超過。文言は "Memory limit of 512 MiB exceeded with ..." で数値が挟まるため、2つの部分一致に分ける
+  # (旧 searchindex_oom は "Memory limit exceeded" を条件にしており一致せず、発報しなかった)。
+  "function_oom|Cloud Run functions/services のメモリ超過(全関数対象)|resource.type=\"cloud_run_revision\" AND textPayload:\"Memory limit of\" AND textPayload:\"exceeded\""
   "ocr_page_truncated|OCR per-page text truncated (#220, Issue #205, #936でcloud_run_revisionへ修正)|resource.type=\"cloud_run_revision\" AND textPayload=~\"\\\\[OCR\\\\].*text truncated\""
   "ocr_aggregate_truncated|OCR aggregate pageResults truncated (#220, Issue #205, #936でcloud_run_revisionへ修正)|resource.type=\"cloud_run_revision\" AND textPayload=~\"\\\\[OCR\\\\] Aggregate pageResults truncated\""
   "summary_truncated|summary generation truncated (#220, Issue #209, #936でcloud_run_revisionへ修正)|resource.type=\"cloud_run_revision\" AND textPayload=~\"\\\\[Summary\\\\] truncated\""
@@ -207,7 +209,7 @@ trap 'rm -rf "$TMPDIR"' EXIT
 
 for template in "$TEMPLATE_DIR"/alert-*.yaml; do
   TEMPLATE_NAME="$(basename "$template" .yaml)"
-  # alert-searchindex-oom.yaml → "[kanameone] searchindex_oom..."
+  # alert-function-oom.yaml → "[kanameone] function_oom..."
   # displayName マッチで既存確認する
   POLICY_FILE="$TMPDIR/$TEMPLATE_NAME.yaml"
 
@@ -229,10 +231,62 @@ for template in "$TEMPLATE_DIR"/alert-*.yaml; do
   else
     echo "${DRY}$DISPLAY_NAME を作成 ..."
     if [ -z "$DRY" ]; then
-      gcloud alpha monitoring policies create \
+      # metric 作成直後は参照先が見つからず失敗しうる(伝播に最大10分)ため、上限つきで再試行する
+      attempt=1
+      until gcloud alpha monitoring policies create \
         --project="$PROJECT_ID" \
-        --policy-from-file="$POLICY_FILE" >/dev/null
+        --policy-from-file="$POLICY_FILE" >/dev/null; do
+        if [ "$attempt" -ge 11 ]; then
+          echo "ERROR: $DISPLAY_NAME を作成できません。原因を確認して再実行してください" >&2
+          exit 1
+        fi
+        echo "ポリシー作成に失敗しました。再試行します ($attempt/10)"
+        attempt=$((attempt + 1))
+        sleep "${POLICY_RETRY_SECONDS:-60}"
+      done
       echo "✓ 作成完了"
+    fi
+  fi
+done
+echo ""
+
+# ==================================================
+# 廃止した metric / alert policy の削除
+# ==================================================
+# 置き換え先を作成した後に実行する(途中で失敗しても監視が空白にならない)。
+# 表示名は手で変えられるため、条件が参照している metric で判定する。このスクリプトが作ったポリシー
+# (user_labels)だけを消し、ほかのポリシーが参照している場合は metric を残す。
+RETIRED_METRICS=(searchindex_oom)
+EXISTING_METRICS="$(list_names logging metrics list --project="$PROJECT_ID" --format="value(name)")"
+for retired in "${RETIRED_METRICS[@]}"; do
+  ALL_POLICIES="$(list_names alpha monitoring policies list \
+    --project="$PROJECT_ID" \
+    --format="value(name,userLabels.source,conditions)")"
+  # 出力は 名前<TAB>source<TAB>条件。metric 名に使える文字が後ろに続く別の metric には一致させない
+  REFERENCING="$(awk -F'\t' -v re="user/$retired([^A-Za-z0-9_./-]|$)" '$3 ~ re {print $1 "\t" $2}' <<< "$ALL_POLICIES")"
+  keep_metric=""
+  # PromQL は logging_googleapis_com:user_<名前> の形で参照する。自動では消さず metric を残す
+  PROMQL_REFERENCING="$(awk -F'\t' -v re="user_$retired([^A-Za-z0-9_]|$)" '$3 ~ re {print $1}' <<< "$ALL_POLICIES")"
+  if [ -n "$PROMQL_REFERENCING" ]; then
+    echo "⚠ $retired を PromQL のポリシーが参照しています。手動で確認してください: $PROMQL_REFERENCING"
+    keep_metric=1
+  fi
+  while IFS=$'\t' read -r policy source; do
+    [ -n "$policy" ] || continue
+    if [ "$source" != "docsplit-monitoring-setup" ]; then
+      echo "⚠ $retired を別のポリシーが参照しています。手動で確認してください: $policy"
+      keep_metric=1
+      continue
+    fi
+    echo "${DRY}廃止ポリシーを削除: $retired ($policy)"
+    if [ -z "$DRY" ]; then
+      gcloud alpha monitoring policies delete "$policy" --project="$PROJECT_ID" --quiet
+    fi
+  done <<< "$REFERENCING"
+  if [ -z "$keep_metric" ] && grep -qxF "$retired" <<< "$EXISTING_METRICS"; then
+    echo "${DRY}廃止 metric を削除: $retired"
+    if [ -z "$DRY" ]; then
+      gcloud logging metrics delete "$retired" --project="$PROJECT_ID" --quiet
     fi
   fi
 done
@@ -247,7 +301,7 @@ if [ -z "$DRY" ]; then
   echo "メトリクス:"
   gcloud logging metrics list \
     --project="$PROJECT_ID" \
-    --filter="name=(searchindex_oom OR ocr_page_truncated OR ocr_aggregate_truncated OR summary_truncated OR search_index_silent_failure OR drive_folder_divergent OR drive_folder_divergent_record_failed OR claim_divergent_backlog_stale OR processocr_completed OR processocr_error OR search_index_token_skipped OR search_index_write_failed OR processocr_request_timeout OR summary_manual_requested OR summary_manual_result OR summary_language_mix OR summary_batch_fatal)" \
+    --filter="name=(function_oom OR ocr_page_truncated OR ocr_aggregate_truncated OR summary_truncated OR search_index_silent_failure OR drive_folder_divergent OR drive_folder_divergent_record_failed OR claim_divergent_backlog_stale OR processocr_completed OR processocr_error OR search_index_token_skipped OR search_index_write_failed OR processocr_request_timeout OR summary_manual_requested OR summary_manual_result OR summary_language_mix OR summary_batch_fatal)" \
     --format="table(name,description.segment(0,60))"
   echo ""
   echo "アラートポリシー:"

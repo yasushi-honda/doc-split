@@ -1,0 +1,28 @@
+displayName: "[__ENV__] function_oom: Cloud Run memory limit exceeded"
+documentation:
+  content: |
+    Cloud Run(Cloud Functions gen2 を含む)でメモリ超過が検出されました。対象は incident の `service_name` を確認してください。
+
+    - トリガー関数の多くは再試行が無効です。超過した実行は再実行されないため、処理漏れを確認してください。
+    - ログの確認: `textPayload:"Memory limit of"`
+  mimeType: "text/markdown"
+combiner: OR
+conditions:
+  - displayName: "function_oom > 0 in 1h"
+    conditionThreshold:
+      filter: 'metric.type="logging.googleapis.com/user/function_oom" AND resource.type="cloud_run_revision"'
+      aggregations:
+        - alignmentPeriod: 3600s
+          perSeriesAligner: ALIGN_SUM
+          crossSeriesReducer: REDUCE_SUM
+          groupByFields:
+            - resource.label.service_name
+      comparison: COMPARISON_GT
+      thresholdValue: 0
+      duration: 0s
+alertStrategy:
+  autoClose: 86400s
+userLabels:
+  source: docsplit-monitoring-setup
+notificationChannels:
+  - __NOTIFICATION_CHANNEL__

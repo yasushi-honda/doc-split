@@ -65,7 +65,8 @@ echo ""
 # 2. Log-based metrics 削除
 echo "--- Log-based metrics 削除 ---"
 METRIC_NAMES=(
-  searchindex_oom
+  function_oom
+  searchindex_oom  # 廃止済み。旧環境の後片付け用
   ocr_page_truncated
   ocr_aggregate_truncated
   summary_truncated

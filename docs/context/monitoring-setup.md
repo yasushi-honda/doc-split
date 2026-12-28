@@ -18,7 +18,7 @@ Issue #220 + ADR-0015 Follow-up で構築した log-based metric + Cloud Monitor
 
 | メトリクス | ログフィルタ | 閾値 | 閾値根拠 |
 |---|---|---|---|
-| `searchindex_oom` | `ondocumentwritesearchindex` の "Memory limit exceeded" | 1h 以内に 1 件以上 | PR #218 で 0 件維持、再発即異常 |
+| `function_oom` | `textPayload:"Memory limit of"` かつ `"exceeded"`(全 Cloud Run functions/services) | 1h 以内に 1 件以上(`service_name` ごと) | メモリ超過は発生即異常。旧 `searchindex_oom` は条件の文言が実ログと一致せず発報しなかったため廃止し、setup 実行時に削除する |
 | `ocr_page_truncated` | `[OCR] ... text truncated` (WARN) | 24h 以内に 3 件以上 | 過去30日実績 0.067件/日の約45倍 |
 | `ocr_aggregate_truncated` | `[OCR] Aggregate pageResults truncated` (WARN) | 24h 以内に 1 件以上 | per-page 二段目発動は異常 |
 | `summary_truncated` | `[Summary] truncated` (WARN) | 24h 以内に 1 件以上 | Issue #209 再発指標 |
@@ -38,18 +38,18 @@ Issue #220 + ADR-0015 Follow-up で構築した log-based metric + Cloud Monitor
 
 - `duration`: 0s (閾値超過で即発火)。例外: `processocr_completed`はabsence条件のため`duration: 1200s`(上表参照)
 - `autoClose`:
-  - 標準 (`searchindex_oom` / `ocr_*_truncated` / `summary_truncated` / `processocr_completed` / `processocr_error` / `processocr_request_timeout`): 86400s (24h 無発火で自動クローズ)
+  - 標準 (`function_oom` / `ocr_*_truncated` / `summary_truncated` / `processocr_completed` / `processocr_error` / `processocr_request_timeout`): 86400s (24h 無発火で自動クローズ)
   - `search_index_silent_failure` / `search_index_write_failed` / `drive_folder_divergent` / `drive_folder_divergent_record_failed` / `claim_divergent_backlog_stale`: 604800s (7 日間) — 放置検知のため長めに取る
 - `notificationRateLimit`: **未設定**。Cloud Monitoring API の仕様により metric-based alert policy では指定不可（log-based policy 限定）。metric alert は incident オープン時 1 通のみ送信、`autoClose` まで再通知されないため通知暴走リスクは元々低い
 - **検出遅延**:
-  - `searchindex_oom` (alignment 1h): 約 3-5 分
+  - `function_oom` (alignment 1h): 約 3-5 分
   - `ocr_*_truncated` / `summary_truncated` (alignment 24h): 数分〜最大数時間 (Cloud Monitoring の rolling 評価依存)
   - `search_index_silent_failure` / `search_index_write_failed` (alignment 24h): 同上、即時検知には向かない
   - `processocr_completed` (**absence条件**、他10種と異なり閾値超過ではなくログの欠落を検知。`alignmentPeriod:60s`・`duration:1200s`): 約20-21分。「1サイクル最大900秒+次tickまでの待ち最大60秒」という正当な最大間隔(960秒)に対して十分なマージンを取った設計
   - `processocr_error` (alignment 1h): 約3-5分
   - `processocr_request_timeout` (alignment 1h): 約3-5分
 
-ADR-0015 要件「5 分以内」は `searchindex_oom` のみ厳密に満たす。他は「日次で必ず検出」を目標とする。
+ADR-0015 要件「5 分以内」は `function_oom` のように alignment 1h 以内のアラートが満たす。他は「日次で必ず検出」を目標とする。
 ADR-0015 要件「7 日間に 1 件以上」は metric alignment では厳密には表現できないため、`autoClose: 7d` による incident 継続可視化で実運用上の監査表現を代替する。より厳密な weekly 集計が必要な場合は scheduled query / health-report 等で別途担保する。
 
 ## 運用手順
@@ -103,7 +103,7 @@ ADR-0015 要件「7 日間に 1 件以上」は metric alignment では厳密に
 ```bash
 # メトリクス一覧
 gcloud logging metrics list --project=<project-id> \
-  --filter='name=(searchindex_oom OR ocr_page_truncated OR ocr_aggregate_truncated OR summary_truncated OR search_index_silent_failure OR drive_folder_divergent OR drive_folder_divergent_record_failed OR claim_divergent_backlog_stale OR processocr_completed OR processocr_error OR search_index_token_skipped OR search_index_write_failed OR processocr_request_timeout)'
+  --filter='name=(function_oom OR ocr_page_truncated OR ocr_aggregate_truncated OR summary_truncated OR search_index_silent_failure OR drive_folder_divergent OR drive_folder_divergent_record_failed OR claim_divergent_backlog_stale OR processocr_completed OR processocr_error OR search_index_token_skipped OR search_index_write_failed OR processocr_request_timeout)'
 
 # アラートポリシー一覧 (user_labels で本 script が作成したもののみ識別)
 gcloud alpha monitoring policies list --project=<project-id> \
