@@ -183,6 +183,9 @@ export const onDocumentWriteSearchIndex = onDocumentWritten(
     // (複数顧客FAX複製機能の前提整備、docs/handoff/GOAL.md参照)。複製flag ON後にchunkサイズ・
     // メモリ使用量を再実測し、本設定の妥当性(縮小余地の有無)を評価する。
     memory: '512MiB',
+    // 同時実行(既定80)だと1インスタンスのメモリを複数の実行で分け合い、大量更新時に
+    // 512MiB を超えて索引更新が失われた(再試行は無効)。1実行ずつ処理する。
+    concurrency: 1,
     timeoutSeconds: 60,
   },
   async (event) => {

@@ -197,6 +197,8 @@ export const driveExportScheduled = onSchedule(
     region: 'asia-northeast1',
     timeoutSeconds: 540,
     maxInstances: 1,
+    // 256MiB では待機時の使用量だけで約90%を占め、余裕がなかった(kanameone 実測)
+    memory: '512MiB',
   },
   async () => {
     if (!(await isDriveExportEnabled(db))) {
