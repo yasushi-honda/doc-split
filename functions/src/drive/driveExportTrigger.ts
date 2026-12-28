@@ -74,6 +74,9 @@ export const onDocumentWriteDriveExport = onDocumentWritten(
     // Storage読出し + 複数階層のfind-or-create往復 + files.create を1回のトリガー実行内で
     // 完結させるため、デフォルト(60s)より余裕を持たせる。
     timeoutSeconds: 120,
+    // 256MiB では待機時の使用量だけで約95%を占め、メモリ超過した(kanameone 実測)。
+    // 再試行が無効のため、状態を書く前に落ちると定期sweepの対象にもならない。
+    memory: '512MiB',
   },
   async (event) => {
     const docId = event.params.docId;
