@@ -117,7 +117,7 @@ jobs:
           [Workflow run](${RUN_URL}) で 3 環境 (dev/kanameone/cocoro) のいずれかで length<=3 の office マスターが検出されました。
 
           ## 確認手順
-          1. workflow run ログで該当 master id / name / 環境を確認
+          1. workflow run ログで環境と件数を確認(名前と id はログに出さない。手元で --show-names を付けて実行して確認)
           2. legitimate な短マスター (新規追加分) なら本 issue を close
           3. CSV import 由来の汚染なら scripts/delete-office-master + scripts/reset-documents-by-office で cleanup
 
