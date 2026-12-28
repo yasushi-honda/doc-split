@@ -46,6 +46,7 @@ test('廃止 metric を参照する自前のポリシーを消してから metri
     ['policies/old', OWN, cond('searchindex_oom')],
     ['policies/other', OWN, cond('processocr_error')],
     ['policies/similar', OWN, cond('searchindex_oom_v2')],
+    ['policies/hyphen', OWN, cond('searchindex_oom-v2')],
   ]);
   assert.equal(calls.length, 2);
   assert.match(calls[0], /policies delete policies\/old /);
@@ -55,4 +56,9 @@ test('廃止 metric を参照する自前のポリシーを消してから metri
 test('ほかのポリシーが参照している場合は metric を残す', () => {
   const calls = deletions([['policies/manual', '', cond('searchindex_oom')]]);
   assert.deepEqual(calls, []);
+});
+
+test('PromQL のポリシーが参照している場合は metric を残す', () => {
+  const promql = `{'query': 'increase(logging_googleapis_com:user_searchindex_oom[1h]) > 0'}`;
+  assert.deepEqual(deletions([['policies/promql', '', promql]]), []);
 });

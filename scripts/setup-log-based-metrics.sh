@@ -252,9 +252,15 @@ for retired in "${RETIRED_METRICS[@]}"; do
   ALL_POLICIES="$(list_names alpha monitoring policies list \
     --project="$PROJECT_ID" \
     --format="value(name,userLabels.source,conditions)")"
-  # 出力は 名前<TAB>source<TAB>条件。metric 名の後ろが続く別の metric には一致させない
-  REFERENCING="$(awk -F'\t' -v re="user/$retired([^a-z0-9_]|$)" '$3 ~ re {print $1 "\t" $2}' <<< "$ALL_POLICIES")"
+  # 出力は 名前<TAB>source<TAB>条件。metric 名に使える文字が後ろに続く別の metric には一致させない
+  REFERENCING="$(awk -F'\t' -v re="user/$retired([^A-Za-z0-9_./-]|$)" '$3 ~ re {print $1 "\t" $2}' <<< "$ALL_POLICIES")"
   keep_metric=""
+  # PromQL は logging_googleapis_com:user_<名前> の形で参照する。自動では消さず metric を残す
+  PROMQL_REFERENCING="$(awk -F'\t' -v re="user_$retired([^A-Za-z0-9_]|$)" '$3 ~ re {print $1}' <<< "$ALL_POLICIES")"
+  if [ -n "$PROMQL_REFERENCING" ]; then
+    echo "⚠ $retired を PromQL のポリシーが参照しています。手動で確認してください: $PROMQL_REFERENCING"
+    keep_metric=1
+  fi
   while IFS=$'\t' read -r policy source; do
     [ -n "$policy" ] || continue
     if [ "$source" != "docsplit-monitoring-setup" ]; then
