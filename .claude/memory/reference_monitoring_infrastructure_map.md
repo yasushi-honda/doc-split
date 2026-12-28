@@ -25,3 +25,4 @@ metadata:
 ## 関連
 
 - [[feedback_check_existing_implementation_before_new_infra]] — 本ファイル作成の直接の契機(グローバルmemory)
+- アラートの条件は、実ログに当てて一致を確認してから入れる(`gcloud logging read <条件> --freshness=30d`)。想定の文言で書いて発報しなかった例が繰り返し出ている(#936・#981・#1290)。該当事象がまだ無い条件は、検証用ログをdevに書いて発報を確かめる
