@@ -248,10 +248,12 @@ echo ""
 RETIRED_METRICS=(searchindex_oom)
 EXISTING_METRICS="$(list_names logging metrics list --project="$PROJECT_ID" --format="value(name)")"
 for retired in "${RETIRED_METRICS[@]}"; do
-  RETIRED_POLICIES="$(list_names alpha monitoring policies list \
+  # displayName の部分一致は gcloud の --filter に頼らない(演算子の評価が変更予定と警告される)
+  OWN_POLICIES="$(list_names alpha monitoring policies list \
     --project="$PROJECT_ID" \
-    --filter="userLabels.source=\"docsplit-monitoring-setup\" AND displayName:\"] $retired:\"" \
-    --format="value(name)")"
+    --filter="userLabels.source=\"docsplit-monitoring-setup\"" \
+    --format="value(name,displayName)")"
+  RETIRED_POLICIES="$(awk -F'\t' -v key="] $retired:" 'index($2, key) {print $1}' <<< "$OWN_POLICIES")"
   while IFS= read -r policy; do
     [ -n "$policy" ] || continue
     echo "${DRY}廃止ポリシーを削除: $retired ($policy)"
