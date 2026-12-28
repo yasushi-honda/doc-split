@@ -26,7 +26,10 @@
  *                               contamination と確定するには #704 のように「同一/類似名の
  *                               正規 auto-ID マスターが別途存在するか」の手動確認が必要。
  *                               このため scheduled audit の自動 fail 条件には使わず、本 flag は
- *                               手動調査 (run-ops-script.yml 経由) 専用とする。
+ *                               手動調査専用とする。
+ *   --show-names                名前・別名・備考・名前を使った ID を出力する。手元の端末でのみ有効。
+ *                               実行ログに業務データを残さないため、既定では出さず、GitHub Actions 上では
+ *                               指定しても出さない。
  */
 
 const admin = require('firebase-admin');
@@ -65,6 +68,10 @@ for (let i = 0; i < args.length; i++) {
 
 // shared collision 判定 (PR #502 v2 と同等) + id===name 判定 (#707)。Bridge 経由で ts-node から TS を require
 const { computeCommonShortMasters, computeIdEqualsNameMasters } = require('./lib/officeMasterValidationBridge');
+// officeMasterValidationBridge が ts-node を登録した後に読み込む
+const { shouldShowNames, formatMaster, describeError } = require('./lib/auditNameOutput');
+const showNames = shouldShowNames(args, process.env);
+const HIDDEN_NOTE = '(非表示。手元で --show-names を付けて確認)';
 
 admin.initializeApp({ projectId });
 const db = admin.firestore();
@@ -75,8 +82,8 @@ async function printRelatedDocumentCounts(name, id) {
     db.collection('documents').where('officeName', '==', name).count().get(),
     db.collection('documents').where('officeId', '==', id).count().get(),
   ]);
-  console.log(`  関連 documents (officeName=="${name}"): ${byName.data().count}件`);
-  console.log(`  関連 documents (officeId=="${id}"): ${byId.data().count}件`);
+  console.log(`  関連 documents (officeName 一致): ${byName.data().count}件`);
+  console.log(`  関連 documents (officeId 参照): ${byId.data().count}件`);
 }
 
 async function main() {
@@ -109,13 +116,8 @@ async function main() {
   if (short.length === 0) {
     console.log('該当なし\n');
   } else {
-    for (const entry of short) {
-      console.log(`id=${entry.id}`);
-      console.log(`  name="${entry.name}" (length=${entry.length})`);
-      console.log(`  shortName="${entry.data.shortName || ''}"`);
-      console.log(`  aliases=${JSON.stringify(entry.data.aliases || [])}`);
-      console.log(`  isDuplicate=${entry.data.isDuplicate ?? false}`);
-      console.log(`  notes="${entry.data.notes || ''}"`);
+    for (const [index, entry] of short.entries()) {
+      for (const line of formatMaster(entry, showNames, index + 1)) console.log(line);
       await printRelatedDocumentCounts(entry.name, entry.id);
       console.log('');
     }
@@ -138,13 +140,10 @@ async function main() {
     // `--fail-on-id-equals-name` 付きで手動実行すること。
     console.log(`(詳細表示は --fail-on-id-equals-name 指定時のみ。件数のみ記録)\n`);
   } else {
-    for (const id of idEqualsNameIds) {
+    for (const [index, id] of [...idEqualsNameIds].entries()) {
       const data = masterById.get(id) || {};
       const name = typeof data.name === 'string' ? data.name : '';
-      console.log(`id=${id}`);
-      console.log(`  name="${name}" (length=${name.length})`);
-      console.log(`  shortName="${data.shortName || ''}"`);
-      console.log(`  isDuplicate=${data.isDuplicate ?? false}`);
+      for (const line of formatMaster({ id, name, data }, showNames, index + 1)) console.log(line);
       await printRelatedDocumentCounts(name, id);
       console.log('');
     }
@@ -155,7 +154,7 @@ async function main() {
   console.log(`全件: ${snap.size}`);
   console.log(`length <= ${maxLength}: ${short.length}件`);
   console.log(`うち common short master (collision 検出): ${collisionDetected.length}件`);
-  if (collisionDetected.length > 0) {
+  if (showNames && collisionDetected.length > 0) {
     console.log('common short master id:');
     for (const c of collisionDetected) {
       console.log(`  - ${c.id} (name="${c.name}")`);
@@ -164,8 +163,11 @@ async function main() {
   console.log(`doc.id === name パターン: ${idEqualsNameIds.size}件`);
   if (idEqualsNameIds.size > 0) {
     console.log('id===name master id:');
-    for (const id of idEqualsNameIds) {
-      console.log(`  - ${id}`);
+    // id が名前そのものなので、--show-names が無ければ件数だけにする
+    if (showNames) {
+      for (const id of idEqualsNameIds) console.log(`  - ${id}`);
+    } else {
+      console.log(`  ${HIDDEN_NOTE}`);
     }
   }
   return {
@@ -197,6 +199,6 @@ main()
     process.exit(0);
   })
   .catch((err) => {
-    console.error('エラー:', err);
+    console.error('エラー:', describeError(err, showNames));
     process.exit(1);
   });
