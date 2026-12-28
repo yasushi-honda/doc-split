@@ -14,13 +14,16 @@ import { resolve } from 'path';
 import { extractBraceBlock } from './helpers/extractBraceBlock';
 
 function optionsOf(sourcePath: string, anchor: RegExp): string {
-  const source = readFileSync(resolve(__dirname, '..', sourcePath), 'utf-8');
+  // コメントアウトされた登録や設定で通らないよう、先にコメントを除く
+  const source = readFileSync(resolve(__dirname, '..', sourcePath), 'utf-8').replace(
+    /^\s*\/\*[\s\S]*?\*\/|\/\/.*$/gm,
+    ''
+  );
   const block = extractBraceBlock(source, anchor, { anchorMode: 'after-match' });
   if (block === null) {
     throw new Error(`options block not found in ${sourcePath}: ${anchor.source}`);
   }
-  // コメントアウトされた設定で通らないよう、コメントを除いてから照合する
-  return block.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+  return block;
 }
 
 describe('function memory / concurrency contract', () => {
