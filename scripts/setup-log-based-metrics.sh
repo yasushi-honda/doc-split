@@ -231,9 +231,19 @@ for template in "$TEMPLATE_DIR"/alert-*.yaml; do
   else
     echo "${DRY}$DISPLAY_NAME を作成 ..."
     if [ -z "$DRY" ]; then
-      gcloud alpha monitoring policies create \
+      # metric 作成直後は参照先が見つからず失敗しうる(伝播に最大10分)ため、上限つきで再試行する
+      attempt=1
+      until gcloud alpha monitoring policies create \
         --project="$PROJECT_ID" \
-        --policy-from-file="$POLICY_FILE" >/dev/null
+        --policy-from-file="$POLICY_FILE" >/dev/null; do
+        if [ "$attempt" -ge 11 ]; then
+          echo "ERROR: $DISPLAY_NAME を作成できません。原因を確認して再実行してください" >&2
+          exit 1
+        fi
+        echo "ポリシー作成に失敗しました。再試行します ($attempt/10)"
+        attempt=$((attempt + 1))
+        sleep "${POLICY_RETRY_SECONDS:-60}"
+      done
       echo "✓ 作成完了"
     fi
   fi
