@@ -19,7 +19,8 @@ function optionsOf(sourcePath: string, anchor: RegExp): string {
   if (block === null) {
     throw new Error(`options block not found in ${sourcePath}: ${anchor.source}`);
   }
-  return block;
+  // コメントアウトされた設定で通らないよう、コメントを除いてから照合する
+  return block.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
 }
 
 describe('function memory / concurrency contract', () => {
